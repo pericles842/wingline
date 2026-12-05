@@ -3,6 +3,9 @@ import { AIRCRAFT_CLASSES } from './classes.js';
 import { TEAM, WORLD } from './constants.js';
 import { createAircraftMesh } from './voxelBuilder.js';
 
+// Barrel roll (Q/E): visual spin length and lateral sidestep peak (same 12.5u total as before)
+const ROLL_ANIM_TIME = 0.78;
+const ROLL_JUKE_PEAK = (24 * 0.52 * Math.PI) / (2 * ROLL_ANIM_TIME);
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _tmpPos = new THREE.Vector3();
 const _tmpDir = new THREE.Vector3();
@@ -73,6 +76,7 @@ export class Aircraft {
     this.tailGunCooldown = 0;
     this.squadFlowActive = false;
     this.evadeTimer = 0;
+    this.rollAnimTimer = 0;
     this.evadeDir = 1;
     this.evadeCooldown = 0;
     this.trailTimer = 0;
@@ -179,6 +183,7 @@ export class Aircraft {
     this.tailGunCooldown = 0;
     this.squadFlowActive = false;
     this.evadeTimer = 0;
+    this.rollAnimTimer = 0;
     this.evadeCooldown = 0;
     this.hitFlashTimer = 0;
     this.lastAttacker = null;
@@ -208,9 +213,11 @@ export class Aircraft {
 
   _syncOrientation() {
     let visualRoll = this.bank;
-    if (this.evadeTimer > 0) {
-      const progress = 1 - this.evadeTimer / 0.52;
-      visualRoll += this.evadeDir * progress * Math.PI * 2;
+    if (this.rollAnimTimer > 0) {
+      // Smooth barrel roll: eases in and out instead of spinning at a constant rate
+      const t = 1 - this.rollAnimTimer / ROLL_ANIM_TIME;
+      const eased = t * t * t * (t * (t * 6 - 15) + 10); // smootherstep
+      visualRoll += this.evadeDir * eased * Math.PI * 2;
     }
 
     _euler.set(this.pitch, this.yaw, visualRoll, 'YXZ');
@@ -494,11 +501,15 @@ export class Aircraft {
     // Trigger barrel roll evade
     if (ctrl.evade !== 0 && this.evadeCooldown <= 0 && this.evadeTimer <= 0) {
       this.evadeTimer = 0.52;
+      this.rollAnimTimer = ROLL_ANIM_TIME;
       this.evadeDir = ctrl.evade > 0 ? -1 : 1;
       this.evadeCooldown = 2.6;
     }
     if (this.evadeTimer > 0) {
       this.evadeTimer = Math.max(0, this.evadeTimer - dt);
+    }
+    if (this.rollAnimTimer > 0) {
+      this.rollAnimTimer = Math.max(0, this.rollAnimTimer - dt);
     }
 
     // Squad Flow passive for Táctico (+15% speed & agility near allies or inside a capture base)
@@ -601,8 +612,11 @@ export class Aircraft {
 
     // Advance position (+ subtle lateral juke during barrel roll)
     this.position.addScaledVector(this.velocity, dt);
-    if (this.evadeTimer > 0) {
-      this.position.addScaledVector(this.right, -this.evadeDir * 24 * dt);
+    if (this.rollAnimTimer > 0) {
+      // Same total sidestep as before, but it ramps in and out (sine bell) instead of a hard jerk
+      const t = 1 - this.rollAnimTimer / ROLL_ANIM_TIME;
+      const juke = ROLL_JUKE_PEAK * Math.sin(Math.PI * t);
+      this.position.addScaledVector(this.right, -this.evadeDir * juke * dt);
     }
     this.root.position.copy(this.position);
 
@@ -634,6 +648,7 @@ export class Aircraft {
         this.resupplyProgress = 0;
         this.supplyVfxTimer = 0;
         this.evadeTimer = 0;
+        this.rollAnimTimer = 0;
         this.rocketQueue = 0;
         effects.spawnEnginePuff(this.position, this.velocity, false);
         onResupplyEvent?.('landed', this);
