@@ -53,6 +53,7 @@ export class WeaponSystem {
         target: null,
         pos: new THREE.Vector3(),
         prevPos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
         dir: new THREE.Vector3(0, 0, -1),
         speed: 350,
         damage: 12,
@@ -582,6 +583,26 @@ export class WeaponSystem {
     });
   }
 
+  // Free-fall anti-ship bomb: inherits the plane's velocity and drops under gravity
+  spawnBomb(owner, pos, vel, spec) {
+    const speed = Math.max(1, vel.length());
+    const p = this._alloc({
+      kind: 'bomb',
+      owner,
+      pos,
+      dir: vel,
+      speed,
+      damage: spec.damage,
+      splashRadius: spec.splashRadius,
+      turretDamageMult: 1.4,
+      range: speed * 14,
+      scale: [0.95, 0.95, 2.0],
+      color: 0x3b444d
+    });
+    p.vel.copy(vel).multiplyScalar(0.92);
+    return p;
+  }
+
   spawnRocket(owner, pos, dir, spec) {
     const d = dir.clone();
     d.x += (Math.random() - 0.5) * 0.045;
@@ -644,7 +665,14 @@ export class WeaponSystem {
       }
 
       p.prevPos.copy(p.pos);
-      p.pos.addScaledVector(p.dir, p.speed * dt);
+      if (p.kind === 'bomb') {
+        p.vel.y -= 34 * dt;
+        p.vel.multiplyScalar(1 - 0.08 * dt);
+        p.pos.addScaledVector(p.vel, dt);
+        p.dir.copy(p.vel).normalize();
+      } else {
+        p.pos.addScaledVector(p.dir, p.speed * dt);
+      }
 
       // Visual-only weapon trails: heavy smoking shells, streaking MG tracers, designator pulses
       if (p.kind === 'bullet' && p.style !== 'default') {
@@ -652,7 +680,7 @@ export class WeaponSystem {
       }
 
       // Smoke puffs for missiles and rockets
-      if (p.kind !== 'bullet') {
+      if (p.kind !== 'bullet' && p.kind !== 'bomb') {
         p.smokeTimer += dt;
         if (p.smokeTimer >= 0.025) {
           p.smokeTimer = 0;
@@ -663,7 +691,10 @@ export class WeaponSystem {
       // Check water / terrain impact
       const groundH = world.getGroundHeight(p.pos.x, p.pos.z, 0);
       if (p.pos.y <= groundH) {
-        if (p.pos.y <= WORLD.WATER_Y + 1) {
+        if (p.kind === 'bomb') {
+          this.effects.spawnExplosion(p.pos, [0xffffff, 0xf6ad55, 0x3c444c], 1.1);
+          if (p.pos.y <= WORLD.WATER_Y + 1) this.effects.spawnWaterSplash(p.pos, 16);
+        } else if (p.pos.y <= WORLD.WATER_Y + 1) {
           this.effects.spawnWaterSplash(p.pos, p.kind === 'bullet' ? (p.style === 'cannon' ? 7 : 2) : 8);
         } else if (p.style === 'cannon') {
           this.effects.spawnShellImpact(p.pos);
@@ -981,7 +1012,7 @@ export class WeaponSystem {
   _applySplash(p, aircraftList, world, onDamage, onStructureDamage, excludePlane = null, excludeBase = null) {
     for (const target of aircraftList) {
       if (!target.alive || target.team === p.team || target === excludePlane) continue;
-      if (target.submerged) continue;
+      if (target.submerged && p.kind !== 'bomb') continue; // bombs also shake submarines below
       const effR = p.splashRadius + target.def.hitRadius;
       const dSq = target.isShip
         ? target.segmentDistSq(p.prevPos, p.pos)

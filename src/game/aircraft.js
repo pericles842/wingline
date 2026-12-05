@@ -54,6 +54,8 @@ export class Aircraft {
 
     // Flight resources & cooldowns
     this.boostEnergy = 1;
+    this.ordnance = this.def?.ordnance ? this.def.ordnance.count : 0;
+    this.ordnanceCooldown = 0;
     this.boosting = false;
     this.dashTimer = 0;
     this.fireCooldown = 0;
@@ -112,6 +114,7 @@ export class Aircraft {
       boost: false,
       firePrimary: false,
       fireSecondary: false,
+      fireOrdnance: false, // right click: missiles / bombs / sonar (limited ammo)
       evade: 0 // -1 left, +1 right
     };
 
@@ -162,6 +165,8 @@ export class Aircraft {
     this.alive = true;
     this.respawnTimer = 0;
     this.boostEnergy = 1;
+    this.ordnance = this.def?.ordnance ? this.def.ordnance.count : 0;
+    this.ordnanceCooldown = 0;
     this.boosting = false;
     this.dashTimer = 0;
     this.fireCooldown = 0;
@@ -324,6 +329,7 @@ export class Aircraft {
     // Cooldowns (Base D Arms + Base E Fuel perks accelerate secondary recharge!)
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
     if (this.tailGunCooldown > 0) this.tailGunCooldown = Math.max(0, this.tailGunCooldown - dt);
+    if (this.ordnanceCooldown > 0) this.ordnanceCooldown = Math.max(0, this.ordnanceCooldown - dt);
     if (this.secondaryCooldown > 0) {
       const cdRate = 1.0 + (perks.fuel ? 0.25 : 0) + (perks.arms ? 0.2 : 0);
       this.secondaryCooldown = Math.max(0, this.secondaryCooldown - dt * cdRate);
@@ -447,6 +453,7 @@ export class Aircraft {
       if (this.resupplyTimer >= this.resupplyDuration) {
         this.hp = this.maxHp;
         this.boostEnergy = 1.0;
+        this.ordnance = this.def.ordnance ? this.def.ordnance.count : 0;
         this.secondaryCooldown = 0;
         this.repairFeedbackTimer = 0.6;
         this.resupplyProgress = 1.0;
@@ -943,6 +950,33 @@ export class Aircraft {
         onSecondaryUsed?.('rockets', this);
         this.rocketQueue -= 1;
         this.rocketQueueTimer = 0.072;
+      }
+    }
+
+    // Right-click ordnance (3 per sortie, refilled at a carrier / supply landing)
+    const ord = this.def.ordnance;
+    if (
+      ord &&
+      ctrl.fireOrdnance &&
+      this.ordnance > 0 &&
+      this.ordnanceCooldown <= 0 &&
+      this.empTimer <= 0 &&
+      this.landingState === 'AIRBORNE'
+    ) {
+      this.ordnance -= 1;
+      this.ordnanceCooldown = ord.interval;
+      if (ord.type === 'missiles') {
+        _tmpPos.copy(this.position).addScaledVector(this.forward, 3.5).addScaledVector(this.up, -0.9);
+        const tgt = lockedTarget && lockedTarget.alive ? lockedTarget : null;
+        weapons.spawnMissile(this, _tmpPos, this.forward, tgt, ord);
+        effects.spawnMuzzleFlash(_tmpPos, this.velocity);
+        onSecondaryUsed?.('missile', this);
+      } else if (ord.type === 'bombs') {
+        _tmpPos.copy(this.position).addScaledVector(this.up, -1.6);
+        weapons.spawnBomb(this, _tmpPos, this.velocity, ord);
+        onSecondaryUsed?.('bomb', this);
+      } else if (ord.type === 'sonar') {
+        onSecondaryUsed?.('sonar', this, ord);
       }
     }
 

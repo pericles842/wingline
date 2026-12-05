@@ -35,6 +35,7 @@ export class BotAI {
     ctrl.boost = false;
     ctrl.firePrimary = false;
     ctrl.fireSecondary = false;
+    ctrl.fireOrdnance = false;
     ctrl.evade = 0;
 
     // Burst fire cadence so sky has crisp tracer streaks without laser-beam monotony
@@ -49,6 +50,18 @@ export class BotAI {
     if (st.decisionTimer <= 0 || (st.target && !st.target.alive)) {
       st.decisionTimer = 0.75 + Math.random() * 0.65;
       this._chooseDecision(bot, aircraftList, world, dominationTeam);
+    }
+
+    // Enjambre sonar: ping when an enemy submarine hides nearby
+    if (bot.def.ordnance?.type === 'sonar' && bot.ordnance > 0 && this.navalTargets && Math.random() < dt * 0.5) {
+      const r2 = bot.def.ordnance.radius * bot.def.ordnance.radius * 0.8;
+      for (const s of this.navalTargets) {
+        if (!s.alive || s.type !== 'sub' || s.team === bot.team || !s.submerged || s.revealTimer > 2) continue;
+        if ((s.position.x - bot.position.x) ** 2 + (s.position.z - bot.position.z) ** 2 < r2) {
+          ctrl.fireOrdnance = true;
+          break;
+        }
+      }
     }
 
     // Class secondary trigger for Enjambre drone squad
@@ -91,7 +104,7 @@ export class BotAI {
       }
     } else if (st.mode === 'STRIKE' && combatTarget && combatTarget.isShip) {
       // Strafing run on an enemy ship: line up low over the water and rake the hull
-      if (combatTarget.submerged) st.decisionTimer = 0;
+      if (combatTarget.submerged && !(combatTarget.revealTimer > 0 && bot.ordnance > 0)) st.decisionTimer = 0;
       const dist = bot.position.distanceTo(combatTarget.position);
       const tHit = Math.min(1.6, dist / bot.def.primary.speed);
       _leadPos.copy(combatTarget.position).addScaledVector(combatTarget.velocity, tHit);
@@ -104,6 +117,18 @@ export class BotAI {
       }
       targetAimPos = _leadPos;
       ctrl.throttle = dist > 320 ? 1 : 0.2;
+
+      // Artillado bomb release: predict free-fall impact and drop when it lands on the hull
+      if (bot.def.ordnance?.type === 'bombs' && bot.ordnance > 0) {
+        const h = Math.max(1, bot.position.y - 1);
+        const vy = bot.velocity.y;
+        const tFall = (vy + Math.sqrt(vy * vy + 2 * 34 * h)) / 34;
+        const ix = bot.position.x + bot.velocity.x * 0.92 * tFall;
+        const iz = bot.position.z + bot.velocity.z * 0.92 * tFall;
+        const sx = combatTarget.position.x + combatTarget.velocity.x * tFall;
+        const sz = combatTarget.position.z + combatTarget.velocity.z * tFall;
+        if ((ix - sx) ** 2 + (iz - sz) ** 2 < 11 * 11) ctrl.fireOrdnance = true;
+      }
     } else if (st.mode === 'DOGFIGHT' && combatTarget) {
       const dist = bot.position.distanceTo(combatTarget.position);
       const timeToHit = Math.min(1.4, dist / bot.def.primary.speed);
@@ -130,6 +155,12 @@ export class BotAI {
       // Interceptor dash when closing or evading
       if (bot.def.secondary.type === 'dash' && bot.secondaryCooldown <= 0 && dist > 260) {
         ctrl.fireSecondary = true;
+      }
+
+      // Caza guided missiles: fire on a lined-up target at medium range
+      if (bot.def.ordnance?.type === 'missiles' && bot.ordnance > 0 && dist > 140 && dist < 480) {
+        _toTarget.copy(combatTarget.position).sub(bot.position).normalize();
+        if (bot.forward.dot(_toTarget) > 0.94 && Math.random() < dt * 0.9) ctrl.fireOrdnance = true;
       }
     } else {
       // CAPTURE / DEFEND base orbit
@@ -291,7 +322,8 @@ export class BotAI {
     let best = null;
     let bestD = range * range;
     for (const s of this.navalTargets) {
-      if (!s.alive || s.team === bot.team || s.submerged) continue;
+      if (!s.alive || s.team === bot.team) continue;
+      if (s.submerged && !(bot.classId === 'artillado' && bot.ordnance > 0 && s.revealTimer > 0)) continue;
       const dSq = bot.position.distanceToSquared(s.position);
       if (dSq < bestD) {
         bestD = dSq;

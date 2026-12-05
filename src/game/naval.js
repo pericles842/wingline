@@ -13,7 +13,7 @@ export const SHIP_TYPES = {
     id: 'destroyer',
     name: 'Destructor',
     role: 'Escolta pesada',
-    hp: 640,
+    hp: 480,
     length: 46,
     beam: 9,
     hitRadius: 5.6,
@@ -27,7 +27,7 @@ export const SHIP_TYPES = {
     primary: { speed: 300 },
     main: {
       speed: 300,
-      damage: 46,
+      damage: 40,
       splashRadius: 11,
       turretDamageMult: 1.6,
       range: 600,
@@ -35,14 +35,14 @@ export const SHIP_TYPES = {
       boltSize: [0.85, 0.85, 3.6],
       reload: 1.9
     },
-    aa: { speed: 560, damage: 7, range: 400, spread: 0.022, boltSize: [0.36, 0.36, 4.6], rate: 11 },
+    aa: { speed: 560, damage: 5.5, range: 380, spread: 0.024, boltSize: [0.36, 0.36, 4.6], rate: 10 },
     depth: { reload: 5.5, damage: 150, radius: 30 }
   },
   boat: {
     id: 'boat',
     name: 'Barco',
     role: 'Patrullero',
-    hp: 280,
+    hp: 190,
     length: 25,
     beam: 6,
     hitRadius: 3.9,
@@ -63,14 +63,13 @@ export const SHIP_TYPES = {
       spread: 0.01,
       boltSize: [0.6, 0.6, 3.0],
       reload: 0.85
-    },
-    aa: { speed: 540, damage: 6, range: 320, spread: 0.026, boltSize: [0.34, 0.34, 4.2], rate: 7 }
+    }
   },
   sub: {
     id: 'sub',
     name: 'Submarino',
     role: 'Cazador silencioso',
-    hp: 230,
+    hp: 160,
     length: 31,
     beam: 5,
     hitRadius: 3.4,
@@ -82,7 +81,7 @@ export const SHIP_TYPES = {
     camDist: 40,
     camHeight: 13,
     primary: { speed: 64 },
-    torpedo: { speed: 64, damage: 160, range: 660, reload: 5.5 },
+    torpedo: { speed: 64, damage: 135, range: 660, reload: 6 },
     oxygenDrain: 1 / 34, // seconds of dive = 34
     oxygenRefill: 1 / 9
   }
@@ -281,8 +280,7 @@ const TURRET_LAYOUT = {
     { kind: 'aa', x: 0, y: 8.15, z: -8.2, rest: 0, pivotY: 0.9, barrelLen: 3.2 }
   ],
   boat: [
-    { kind: 'deck', x: 0, y: 2.05, z: -7.2, rest: 0, pivotY: 1.0, barrelLen: 3.9 },
-    { kind: 'aa', x: 0, y: 3.2, z: 8.8, rest: Math.PI, pivotY: 0.9, barrelLen: 3.2 }
+    { kind: 'deck', x: 0, y: 2.05, z: -7.2, rest: 0, pivotY: 1.0, barrelLen: 3.9 }
   ],
   sub: []
 };
@@ -511,7 +509,7 @@ export class Ship {
     if (!this.alive) return false;
     let dmg = amount;
     // Armor: light aircraft machine-gun rounds barely scratch a steel hull
-    if (amount < 9000 && attacker && !attacker.isShip && !attacker.isTurret && amount < 20) dmg *= 0.55;
+    if (amount < 9000 && attacker && !attacker.isShip && !attacker.isTurret && amount < 20) dmg *= 0.4;
     this.hp -= dmg;
     this.hitFlashTimer = 0.08;
     this.underFireTimer = 2.4;
@@ -711,7 +709,7 @@ export class NavalForces {
         this._subWeapons(s, dt, world);
       } else {
         this._mainGuns(s, dt, world, aircraft, sound);
-        this._aaGuns(s, dt, aircraft, sound);
+        if (s.def.aa) this._aaGuns(s, dt, aircraft, sound);
         if (s.type === 'destroyer') this._depthCharges(s, dt, sound);
       }
 
@@ -982,11 +980,7 @@ export class NavalForces {
       let target = ai.shipTarget && ai.shipTarget.alive && !ai.shipTarget.submerged ? ai.shipTarget : null;
       if (target && s.position.distanceTo(target.position) > spec.range * 0.95) target = null;
       if (!target) target = this._nearestEnemyShip(s, spec.range * 0.95, true);
-      let air = false;
-      if (!target && s.type === 'boat') {
-        target = this._nearestEnemyPlane(s, aircraft, spec.range * 0.6);
-        air = !!target;
-      }
+      const air = false;
       if (target) {
         const dist = s.position.distanceTo(target.position);
         const tHit = dist / spec.speed;

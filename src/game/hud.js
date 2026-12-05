@@ -5,6 +5,7 @@ import { renderAircraftThumbnails } from './voxelBuilder.js';
 
 const _proj = new THREE.Vector3();
 const _camForward = new THREE.Vector3();
+const _bombImpact = new THREE.Vector3();
 
 export class HUD {
   constructor(callbacks) {
@@ -943,7 +944,66 @@ export class HUD {
     this._drawAircraftMarkers(ctx, aircraftList, player, lockedTarget, camera);
     this._drawSpeedTape(ctx, player);
     this._drawReticleAndAim(ctx, player, lockedTarget, leadAssistActive, mousePos, camera);
+    this._drawOrdnance(ctx, player, mousePos, camera);
     this._drawRadar(ctx, world, aircraftList, player);
+  }
+
+  // Right-click ordnance: 3 pips under the reticle (+ predicted bomb impact for the Artillado)
+  _drawOrdnance(ctx, player, mousePos, camera) {
+    const ord = player.def.ordnance;
+    if (!ord) return;
+    const cx = THREE.MathUtils.clamp(mousePos ? mousePos.x : this.width * 0.5, 22, this.width - 22);
+    const cy = THREE.MathUtils.clamp(mousePos ? mousePos.y : this.height * 0.5, 22, this.height - 22);
+    const label = ord.type === 'missiles' ? 'MISIL' : ord.type === 'bombs' ? 'BOMBA' : 'SONAR';
+
+    ctx.save();
+    ctx.translate(cx, cy + 30);
+    const pipW = 7;
+    const gap = 4;
+    const total = ord.count * pipW + (ord.count - 1) * gap;
+    for (let i = 0; i < ord.count; i++) {
+      const x = -total / 2 + i * (pipW + gap);
+      const full = i < player.ordnance;
+      ctx.fillStyle = 'rgba(12, 22, 34, 0.45)';
+      ctx.fillRect(x - 1, -1, pipW + 2, 5);
+      ctx.fillStyle = full ? '#ffffff' : 'rgba(255, 255, 255, 0.22)';
+      ctx.fillRect(x, 0, pipW, 3);
+    }
+    ctx.font = '700 9px ui-monospace, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = player.ordnance > 0 ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 140, 120, 0.9)';
+    ctx.fillText(player.ordnance > 0 ? `${label} · CLIC DER.` : 'RECARGA EN PORTAAVIONES', 0, 7);
+    ctx.restore();
+
+    if (ord.type === 'bombs' && player.ordnance > 0 && player.landingState === 'AIRBORNE') {
+      const h = Math.max(1, player.position.y - 1);
+      const vy = player.velocity.y;
+      const t = (vy + Math.sqrt(vy * vy + 2 * 34 * h)) / 34;
+      _bombImpact.set(
+        player.position.x + player.velocity.x * 0.92 * t,
+        0.5,
+        player.position.z + player.velocity.z * 0.92 * t
+      );
+      const p = this._projectToScreen(_bombImpact, camera);
+      if (p.inFront) {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.strokeStyle = 'rgba(12, 22, 34, 0.5)';
+        ctx.lineWidth = 3.4;
+        ctx.beginPath();
+        ctx.moveTo(0, -7);
+        ctx.lineTo(7, 0);
+        ctx.lineTo(0, 7);
+        ctx.lineTo(-7, 0);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.strokeStyle = '#ffd43b';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
   }
 
   _drawSpeedTape(ctx, player) {

@@ -51,6 +51,8 @@ export const AIRCRAFT_CLASSES = {
       duration: 1.8,
       speedBonus: 42
     },
+    // Right-click ordnance: limited ammo, refilled only on a carrier / supply landing (or respawn)
+    ordnance: { type: 'missiles', name: 'Misiles guiados', count: 3, speed: 250, damage: 30, turnRate: 2.4, range: 820, interval: 0.45 },
     repairAura: 0,
     voxels: [
       [0, -0.05, -4.05, 0.5, 0.5, 0.4, 'white'],
@@ -136,6 +138,7 @@ export const AIRCRAFT_CLASSES = {
       droneRange: 340,
       droneCaptureWeight: 0.65
     },
+    ordnance: { type: 'sonar', name: 'Sonar antisubmarino', count: 3, radius: 480, duration: 14, interval: 2.0 },
     repairAura: 3.0,
     voxels: [
       [0, 0, -3, 0.9, 0.8, 0.6, 'accent'],
@@ -233,6 +236,7 @@ export const AIRCRAFT_CLASSES = {
       speed: 485,
       spread: 0.024
     },
+    ordnance: { type: 'bombs', name: 'Bombas antibuque', count: 3, damage: 120, splashRadius: 14, interval: 0.5 },
     repairAura: 0,
     voxels: [
       [0, -0.15, -3.2, 1.2, 1, 0.6, 'cockpit'],

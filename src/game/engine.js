@@ -243,6 +243,28 @@ export class GameEngine {
     this.hud.hideDeployOverlay();
   }
 
+  // Enjambre sonar: reveals enemy submarines in a radius (radar, markers, and bombs/charges can find them)
+  _sonarPing(plane, spec) {
+    _shipFx.set(plane.position.x, 1.5, plane.position.z);
+    this.effects.spawnEmpWave(_shipFx, spec.radius, 0x38d9a9);
+    let found = 0;
+    for (const s of this.naval.ships) {
+      if (!s.alive || s.type !== 'sub' || s.team === plane.team) continue;
+      const d = Math.hypot(s.position.x - plane.position.x, s.position.z - plane.position.z);
+      if (d <= spec.radius) {
+        s.revealTimer = Math.max(s.revealTimer, spec.duration);
+        found++;
+      }
+    }
+    if (plane.isPlayer) {
+      this.hud.pushBaseEventFeedback(
+        'SONAR',
+        found > 0 ? `${found} SUBMARINO${found > 1 ? 'S' : ''} LOCALIZADO${found > 1 ? 'S' : ''} · ${spec.duration}s` : 'SIN CONTACTOS',
+        'base'
+      );
+    }
+  }
+
   _releaseShip() {
     const s = this.playerShip;
     if (!s) return;
@@ -531,7 +553,8 @@ export class GameEngine {
     ctrl.throttle = throttle;
     ctrl.boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     ctrl.firePrimary = this.mouseDownLeft || this.keys.has('Space');
-    ctrl.fireSecondary = this.mouseDownRight || this.keys.has('KeyF');
+    ctrl.fireSecondary = this.keys.has('KeyF');
+    ctrl.fireOrdnance = this.mouseDownRight;
     ctrl.evade = this.pendingEvade;
     this.pendingEvade = 0;
   }
@@ -1123,6 +1146,7 @@ export class GameEngine {
         lockedTarget: targetForPlane,
         aimPoint: a.isPlayer ? this.aimPoint : null,
         onSecondaryUsed: (kind, plane, meta) => {
+          if (kind === 'sonar') this._sonarPing(plane, meta);
           if (plane.isPlayer) {
             if (kind === 'primary') {
               this.sound.playShot(plane.classId);
