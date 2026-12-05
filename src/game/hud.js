@@ -177,7 +177,6 @@ export class HUD {
     this._drawBaseMarkers(ctx, world, ship, camera);
     this._drawAircraftMarkers(ctx, unitList, ship, lockedTarget, camera);
     this._drawReticleAndAim(ctx, ship, lockedTarget, leadAssistActive, mousePos, camera);
-    this._drawNavalReticleStatus(ctx, ship, mousePos);
     this._drawRadar(ctx, world, unitList, ship, torpedoes);
     this._drawShipPanel(ctx, ship);
   }
@@ -833,7 +832,8 @@ export class HUD {
     const kmh = Math.round(player.speed * 3.6);
     this.elSpeed.textContent = kmh;
     this.elAlt.textContent = Math.max(0, Math.round(player.position.y * 2.5));
-    this.elClass.textContent = def.name.toUpperCase();
+    const ord = player.def.ordnance;
+    this.elClass.textContent = ord ? `${def.name.toUpperCase()} · ${player.ordnance}/${ord.count}` : def.name.toUpperCase();
 
     // Live W / S / Shift speed & throttle bar
     const minS = def.minSpeed * 0.9;
@@ -1068,33 +1068,10 @@ export class HUD {
     this._drawRadar(ctx, world, aircraftList, player);
   }
 
-  // Right-click ordnance: 3 pips under the reticle (+ predicted bomb impact for the Artillado)
+  // Artillado ground bomb-impact marker only (no bars or text hanging under the shooting cursor)
   _drawOrdnance(ctx, player, mousePos, camera) {
     const ord = player.def.ordnance;
     if (!ord) return;
-    const cx = THREE.MathUtils.clamp(mousePos ? mousePos.x : this.width * 0.5, 22, this.width - 22);
-    const cy = THREE.MathUtils.clamp(mousePos ? mousePos.y : this.height * 0.5, 22, this.height - 22);
-    const label = ord.type === 'missiles' ? 'MISIL' : ord.type === 'bombs' ? 'BOMBA' : 'SONAR';
-
-    ctx.save();
-    ctx.translate(cx, cy + 30);
-    const pipW = 7;
-    const gap = 4;
-    const total = ord.count * pipW + (ord.count - 1) * gap;
-    for (let i = 0; i < ord.count; i++) {
-      const x = -total / 2 + i * (pipW + gap);
-      const full = i < player.ordnance;
-      ctx.fillStyle = 'rgba(12, 22, 34, 0.45)';
-      ctx.fillRect(x - 1, -1, pipW + 2, 5);
-      ctx.fillStyle = full ? '#ffffff' : 'rgba(255, 255, 255, 0.22)';
-      ctx.fillRect(x, 0, pipW, 3);
-    }
-    ctx.font = '700 9px ui-monospace, Consolas, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillStyle = player.ordnance > 0 ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 140, 120, 0.9)';
-    ctx.fillText(player.ordnance > 0 ? `${label} · CLIC DER.` : 'RECARGA EN PORTAAVIONES', 0, 7);
-    ctx.restore();
 
     if (ord.type === 'bombs' && player.ordnance > 0 && player.landingState === 'AIRBORNE') {
       const h = Math.max(1, player.position.y - 1);
@@ -1109,17 +1086,17 @@ export class HUD {
       if (p.inFront) {
         ctx.save();
         ctx.translate(p.x, p.y);
-        ctx.strokeStyle = 'rgba(12, 22, 34, 0.5)';
-        ctx.lineWidth = 3.4;
+        ctx.strokeStyle = 'rgba(12, 22, 34, 0.45)';
+        ctx.lineWidth = 2.4;
         ctx.beginPath();
-        ctx.moveTo(0, -7);
-        ctx.lineTo(7, 0);
-        ctx.lineTo(0, 7);
-        ctx.lineTo(-7, 0);
+        ctx.moveTo(0, -6.5);
+        ctx.lineTo(6.5, 0);
+        ctx.lineTo(0, 6.5);
+        ctx.lineTo(-6.5, 0);
         ctx.closePath();
         ctx.stroke();
         ctx.strokeStyle = '#ffd43b';
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.1;
         ctx.stroke();
         ctx.restore();
       }
@@ -1555,7 +1532,7 @@ export class HUD {
   }
 
   _drawReticleAndAim(ctx, player, lockedTarget, leadAssistActive, mousePos, camera) {
-    // 1. Ballistic lead pip on locked enemy (highlights crisply when your crosshair is lined up!)
+    // 1. Minimal hairline ballistic lead pip on locked enemy (no connecting line clutter)
     if (lockedTarget && lockedTarget.alive) {
       const projSpeed =
         player.isShip && player.type === 'destroyer' && player.playerSeat === 'gunner'
@@ -1568,35 +1545,29 @@ export class HUD {
         .addScaledVector(lockedTarget.velocity, tHit);
       if (lockedTarget.isShip) leadWorld.y = Math.max(1.8, leadWorld.y + 1.8);
       const leadScreen = this._projectToScreen(leadWorld, camera);
-      const enemyScreen = this._projectToScreen(lockedTarget.position, camera);
 
       if (leadScreen.inFront) {
+        const r = leadAssistActive ? 8.5 : 7.5;
+        const col = leadAssistActive ? '#ff3b1f' : 'rgba(224, 49, 49, 0.9)';
         ctx.save();
-        if (enemyScreen.inFront) {
-          ctx.strokeStyle = leadAssistActive
-            ? 'rgba(255, 69, 38, 0.72)'
-            : 'rgba(224, 49, 49, 0.5)';
-          ctx.lineWidth = leadAssistActive ? 1.5 : 1.2;
-          ctx.setLineDash([3, 3]);
-          ctx.beginPath();
-          ctx.moveTo(enemyScreen.x, enemyScreen.y);
-          ctx.lineTo(leadScreen.x, leadScreen.y);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-        const r = leadAssistActive ? 10 : 8;
-        ctx.strokeStyle = leadAssistActive ? '#ff3b1f' : '#e03131';
-        ctx.lineWidth = leadAssistActive ? 2.4 : 2;
+        ctx.translate(leadScreen.x, leadScreen.y);
+        ctx.shadowColor = 'rgba(12, 22, 34, 0.5)';
+        ctx.shadowBlur = 3;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = leadAssistActive ? 1.35 : 1.1;
         ctx.beginPath();
-        ctx.arc(leadScreen.x, leadScreen.y, r, 0, Math.PI * 2);
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.fillStyle = leadAssistActive ? '#ff3b1f' : '#e03131';
-        ctx.fillRect(leadScreen.x - 1.5, leadScreen.y - 1.5, 3, 3);
+
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.35, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       }
     }
 
-    // 2. Clean minimalist circle + center dot cursor with soft shadow (no yellow/black!)
+    // 2. Wingline architectural hairline reticle (thin segmented precision ring + cardinal hair ticks + pinpoint dot)
     const pad = 22;
     const rawCx = mousePos ? mousePos.x : this.width * 0.5;
     const rawCy = mousePos ? mousePos.y : this.height * 0.5;
@@ -1609,21 +1580,22 @@ export class HUD {
     const pullDy = cy - midY;
     const pullDist = Math.hypot(pullDx, pullDy);
 
-    const mainCol = leadAssistActive ? '#ff3b1f' : '#ffffff';
-    const softShadow = 'rgba(15, 28, 42, 0.52)';
+    const mainCol = leadAssistActive ? '#ff3b1f' : 'rgba(255, 255, 255, 0.92)';
+    const tickCol = leadAssistActive ? 'rgba(255, 59, 31, 0.85)' : 'rgba(255, 255, 255, 0.62)';
+    const softShadow = 'rgba(12, 22, 34, 0.55)';
 
-    // Clean breadcrumb dots leading from screen center when cursor is pulled left/right/up/down
+    // Delicate architectural hair-dots leading from screen center when steering far off-axis
     if (pullDist > 85) {
       const fade = THREE.MathUtils.clamp((pullDist - 85) / 105, 0, 1);
       ctx.save();
       ctx.shadowColor = softShadow;
-      ctx.shadowBlur = 4;
+      ctx.shadowBlur = 3;
       for (let i = 1; i <= 3; i++) {
-        const t = 0.28 + i * 0.18;
+        const t = 0.3 + i * 0.17;
         const bx = midX + pullDx * t;
         const by = midY + pullDy * t;
-        const r = 1.6 + i * 0.65;
-        ctx.globalAlpha = fade * (0.3 + i * 0.2);
+        const r = 1.0 + i * 0.35;
+        ctx.globalAlpha = fade * (0.24 + i * 0.16);
         ctx.fillStyle = mainCol;
         ctx.beginPath();
         ctx.arc(bx, by, r, 0, Math.PI * 2);
@@ -1635,31 +1607,72 @@ export class HUD {
     ctx.save();
     ctx.translate(cx, cy);
 
-    // Ring opens smoothly while firing and eases back when you stop
+    // Subtle smooth recoil bloom when firing
     const firingNow = player.controls.firePrimary;
-    this._reticleKick = THREE.MathUtils.lerp(this._reticleKick || 0, firingNow ? 1 : 0, firingNow ? 0.35 : 0.12);
-    const firingKick = this._reticleKick * 5.5;
-    const ringR = (leadAssistActive ? 12.5 : 15.5) + firingKick;
+    this._reticleKick = THREE.MathUtils.lerp(this._reticleKick || 0, firingNow ? 1 : 0, firingNow ? 0.34 : 0.14);
+    const firingKick = this._reticleKick * 4.2;
+    const ringR = (leadAssistActive ? 12 : 14.5) + firingKick;
 
-    // Clean open circle + pinpoint center dot with subtle shadow for effortless visibility over clouds & sky
     ctx.save();
     ctx.shadowColor = softShadow;
-    ctx.shadowBlur = 5;
+    ctx.shadowBlur = 3;
+
+    // 4 thin segmented arcs (fine 1.15px hairline matching Wingline's architectural UI)
     ctx.strokeStyle = mainCol;
-    ctx.lineWidth = leadAssistActive ? 2.4 : 2.1;
+    ctx.lineWidth = leadAssistActive ? 1.35 : 1.1;
+    const gap = 0.24; // clean cardinal breaks
+    for (let q = 0; q < 4; q++) {
+      const start = q * (Math.PI * 0.5) + gap;
+      const end = (q + 1) * (Math.PI * 0.5) - gap;
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, start, end);
+      ctx.stroke();
+    }
+
+    // 4 ultra-thin cardinal hairline ticks (matching .hair-rule style)
+    ctx.strokeStyle = tickCol;
+    ctx.lineWidth = 1.0;
+    const tIn = ringR - 2.2;
+    const tOut = ringR + 2.6;
     ctx.beginPath();
-    ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+    ctx.moveTo(0, -tIn);
+    ctx.lineTo(0, -tOut);
+    ctx.moveTo(0, tIn);
+    ctx.lineTo(0, tOut);
+    ctx.moveTo(-tIn, 0);
+    ctx.lineTo(-tOut, 0);
+    ctx.moveTo(tIn, 0);
+    ctx.lineTo(tOut, 0);
     ctx.stroke();
 
+    // Subtle architectural corner brackets (.cta-corner echo) when lead-assist locks on
+    if (leadAssistActive) {
+      const c = ringR + 4.5;
+      const arm = 4;
+      ctx.strokeStyle = '#ff3b1f';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      // Top-left corner
+      ctx.moveTo(-c, -c + arm);
+      ctx.lineTo(-c, -c);
+      ctx.lineTo(-c + arm, -c);
+      // Bottom-right corner
+      ctx.moveTo(c - arm, c);
+      ctx.lineTo(c, c);
+      ctx.lineTo(c, c - arm);
+      ctx.stroke();
+    }
+
+    // Crisp pinpoint center dot
     ctx.fillStyle = mainCol;
     ctx.beginPath();
-    ctx.arc(0, 0, leadAssistActive ? 2.8 : 2.5, 0, Math.PI * 2);
+    ctx.arc(0, 0, leadAssistActive ? 1.7 : 1.45, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // Multi-directional incoming fire indicators hugging right around the circle!
+    // Fine directional incoming-fire arcs hugging outside the reticle
     if (this.damageArcs.length > 0) {
-      const arcR = ringR + 8;
+      const arcR = ringR + 7.5;
       ctx.save();
       ctx.lineCap = 'round';
       for (const arc of this.damageArcs) {
@@ -1667,43 +1680,41 @@ export class HUD {
         const alpha = Math.min(1, norm * 1.4);
         const a = arc.angle;
 
-        ctx.shadowColor = 'rgba(20, 10, 10, 0.45)';
-        ctx.shadowBlur = 4;
+        ctx.shadowColor = 'rgba(20, 10, 10, 0.4)';
+        ctx.shadowBlur = 3;
         ctx.strokeStyle = `rgba(255, 59, 31, ${alpha.toFixed(3)})`;
-        ctx.lineWidth = 3.4;
+        ctx.lineWidth = 1.8;
         ctx.beginPath();
-        ctx.arc(0, 0, arcR, a - 0.42, a + 0.42);
+        ctx.arc(0, 0, arcR, a - 0.38, a + 0.38);
         ctx.stroke();
 
-        // Sharp outward chevron tip pointing straight toward the shooter
-        const tipR = arcR + 6.5;
-        const baseR = arcR + 1.2;
+        const tipR = arcR + 4.8;
+        const baseR = arcR + 1.0;
         ctx.fillStyle = `rgba(255, 59, 31, ${alpha.toFixed(3)})`;
         ctx.beginPath();
         ctx.moveTo(Math.cos(a) * tipR, Math.sin(a) * tipR);
-        ctx.lineTo(Math.cos(a - 0.14) * baseR, Math.sin(a - 0.14) * baseR);
-        ctx.lineTo(Math.cos(a + 0.14) * baseR, Math.sin(a + 0.14) * baseR);
+        ctx.lineTo(Math.cos(a - 0.11) * baseR, Math.sin(a - 0.11) * baseR);
+        ctx.lineTo(Math.cos(a + 0.11) * baseR, Math.sin(a + 0.11) * baseR);
         ctx.closePath();
         ctx.fill();
       }
       ctx.restore();
     }
 
-    // Hitmarker X ticks (BFV-style snappy punch; bold fiery orange-red expanding double-tick on kill!)
+    // Razor-sharp thin hitmarker X ticks
     if (this.hitmarkerTimer > 0) {
       const norm = this.hitmarkerTimer / Math.max(0.01, this.hitmarkerDuration);
       const easeOut = 1 - Math.pow(1 - norm, 2);
 
       if (this.hitmarkerKill) {
-        const expand = (1 - norm) * 8;
-        const d1 = 7 + expand * 0.45;
-        const d2 = 17 + expand;
+        const expand = (1 - norm) * 7;
+        const d1 = 6 + expand * 0.4;
+        const d2 = 14 + expand;
         ctx.save();
         ctx.globalAlpha = Math.min(1, norm * 1.6);
 
-        // White crisp halo behind kill ticks
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-        ctx.lineWidth = 4.4;
+        ctx.strokeStyle = 'rgba(12, 22, 34, 0.55)';
+        ctx.lineWidth = 2.8;
         ctx.beginPath();
         ctx.moveTo(-d2, -d2);
         ctx.lineTo(-d1, -d1);
@@ -1715,15 +1726,13 @@ export class HUD {
         ctx.lineTo(d1, d1);
         ctx.stroke();
 
-        // Vivid BFV kill red-orange X
         ctx.strokeStyle = '#ff3b1f';
-        ctx.lineWidth = 2.6;
+        ctx.lineWidth = 1.5;
         ctx.stroke();
 
-        // Subtle expanding diamond pulse
-        const r = 13 + (1 - norm) * 14;
-        ctx.strokeStyle = 'rgba(255, 92, 51, 0.8)';
-        ctx.lineWidth = 1.6;
+        const r = 11 + (1 - norm) * 12;
+        ctx.strokeStyle = 'rgba(255, 92, 51, 0.78)';
+        ctx.lineWidth = 1.05;
         ctx.beginPath();
         ctx.moveTo(0, -r);
         ctx.lineTo(r, 0);
@@ -1733,10 +1742,10 @@ export class HUD {
         ctx.stroke();
         ctx.restore();
       } else {
-        const d1 = 6;
-        const d2 = 11 + easeOut * 3;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
-        ctx.lineWidth = 3.2;
+        const d1 = 5;
+        const d2 = 9.5 + easeOut * 2.5;
+        ctx.strokeStyle = 'rgba(12, 22, 34, 0.5)';
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
         ctx.moveTo(-d2, -d2);
         ctx.lineTo(-d1, -d1);
@@ -1748,8 +1757,8 @@ export class HUD {
         ctx.lineTo(d1, d1);
         ctx.stroke();
 
-        ctx.strokeStyle = '#14202b';
-        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.15;
         ctx.stroke();
       }
     }

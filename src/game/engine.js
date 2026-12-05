@@ -16,6 +16,8 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 const _camTarget = new THREE.Vector3();
 const _camDesiredPos = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
+const _worldUp = new THREE.Vector3(0, 1, 0);
 const _toEnemy = new THREE.Vector3();
 const _toHit = new THREE.Vector3();
 const _shipFx = new THREE.Vector3();
@@ -86,6 +88,7 @@ export class GameEngine {
     // Camera state
     this.camPos = new THREE.Vector3(-220, 170, 260);
     this.camLook = new THREE.Vector3(0, 60, 0);
+    this.camRoll = 0;
     this.orbitAngle = 0.6;
     this.shakeTime = 0;
     this.shakeIntensity = 0;
@@ -623,17 +626,17 @@ export class GameEngine {
     const ctrl = this.player.controls;
     this._updateMouseAimRay();
 
-    // Silky, progressive mouse steering (softer curve on left/right turns for graceful control!)
+    // Crisp, fluid progressive mouse steering (immediate response on small & wide turns!)
     const shapeAxis = (v, exp) => {
-      const dead = 0.04;
+      const dead = 0.024;
       const av = Math.abs(v);
       if (av <= dead) return 0;
-      const scaled = THREE.MathUtils.clamp((av - dead) / (0.86 - dead), 0, 1);
+      const scaled = THREE.MathUtils.clamp((av - dead) / (0.82 - dead), 0, 1);
       return Math.sign(v) * Math.pow(scaled, exp);
     };
 
-    let yaw = -shapeAxis(this.mouseNorm.x, 1.65);
-    let pitch = shapeAxis(this.mouseNorm.y, 1.38) * (this.invertY ? -1 : 1);
+    let yaw = -shapeAxis(this.mouseNorm.x, 1.22);
+    let pitch = shapeAxis(this.mouseNorm.y, 1.18) * (this.invertY ? -1 : 1);
 
     // Optional arrow key steering support
     if (this.keys.has('ArrowLeft')) yaw = 1;
@@ -1109,6 +1112,8 @@ export class GameEngine {
 
   _updateCamera(dt) {
     if (this.mode === 'naval' && this.playerShip && this.playerShip.alive) {
+      this.camRoll += (0 - this.camRoll) * Math.min(1, dt * 8);
+      this.camera.up.set(0, 1, 0);
       const s = this.playerShip;
       const gunner = s.type === 'destroyer' && s.playerSeat === 'gunner';
       const dist = gunner ? s.def.camDist * 0.56 : s.def.camDist;
@@ -1142,24 +1147,40 @@ export class GameEngine {
     }
     if (this.mode === 'flying' && this.player.alive) {
       const p = this.player;
-      // Smooth dynamic chase camera behind & slightly above plane, looking strictly parallel to flight vector
-      const distBack = p.classId === 'artillado' ? 26 : 21;
-      const heightUp = p.classId === 'artillado' ? 7.2 : 5.8;
+      // Fluid chase camera with subtle lateral bank slip & gentle horizon roll
+      const distBack = p.classId === 'artillado' ? 25.5 : 20.5;
+      const heightUp = p.classId === 'artillado' ? 7.0 : 5.6;
 
       _camDesiredPos
         .copy(p.position)
-        .addScaledVector(p.forward, -distBack);
+        .addScaledVector(p.forward, -distBack)
+        .addScaledVector(p.right, -p.bank * 2.4);
       _camDesiredPos.y += heightUp;
       _camDesiredPos.y = Math.max(4, _camDesiredPos.y);
 
-      this.camPos.lerp(_camDesiredPos, Math.min(1, dt * 13.5));
+      this.camPos.lerp(_camDesiredPos, Math.min(1, dt * 16.5));
 
       _camTarget
         .copy(this.camPos)
         .addScaledVector(p.forward, 340)
-        .addScaledVector(p.right, this.mouseNorm.x * 26)
-        .addScaledVector(p.up, this.mouseNorm.y * 16);
-      this.camLook.lerp(_camTarget, Math.min(1, dt * 17));
+        .addScaledVector(p.right, this.mouseNorm.x * 22)
+        .addScaledVector(p.up, this.mouseNorm.y * 14);
+      this.camLook.lerp(_camTarget, Math.min(1, dt * 20));
+
+      // Subtle camera bank tilt along flight axis so tight turns feel fluid in any heading
+      const targetCamRoll = THREE.MathUtils.clamp(p.bank * 0.14, -0.2, 0.2);
+      this.camRoll += (targetCamRoll - this.camRoll) * Math.min(1, dt * 8.5);
+      _camRight.crossVectors(p.forward, _worldUp);
+      if (_camRight.lengthSq() > 0.001) {
+        _camRight.normalize();
+        this.camera.up
+          .copy(_worldUp)
+          .multiplyScalar(Math.cos(this.camRoll))
+          .addScaledVector(_camRight, -Math.sin(this.camRoll))
+          .normalize();
+      } else {
+        this.camera.up.copy(_worldUp);
+      }
 
       // Subtle dynamic FOV response to S (brake), cruise, W (accelerate), and Shift (boost)
       const thr = p.controls.throttle;
@@ -1177,6 +1198,8 @@ export class GameEngine {
       }
       this.camera.lookAt(this.camLook);
     } else {
+      this.camRoll += (0 - this.camRoll) * Math.min(1, dt * 8);
+      this.camera.up.set(0, 1, 0);
       // Kill-cam: after a short beat on your wreck, swing over and chase the plane that killed you
       if (this.mode === 'respawn' && this.killer) {
         this.killcamTime += dt;
@@ -1256,6 +1279,8 @@ export class GameEngine {
 
     // 1. Player or Bot Controls
     if (this.mode === 'naval' && this.playerShip && this.playerShip.alive) {
+      this.camRoll += (0 - this.camRoll) * Math.min(1, dt * 8);
+      this.camera.up.set(0, 1, 0);
       this._applyNavalInput(dt);
       this.lockedTarget = this._findLockedTarget();
     } else if (this.playerShip) {

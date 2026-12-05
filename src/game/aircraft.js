@@ -575,29 +575,42 @@ export class Aircraft {
     );
     this.speed += (targetSpeed - this.speed) * Math.min(1, (def.accel / 45) * 3.2 * dt);
 
-    // Smooth aerodynamic steering inertia (silky side turns without abrupt snapping!)
+    // Smooth, responsive aerodynamic steering (fluid across all aircraft with zero sluggish lockup!)
     const speedAgility =
-      THREE.MathUtils.clamp(def.cruiseSpeed / Math.max(40, this.speed), 0.8, 1.12) *
+      THREE.MathUtils.clamp(def.cruiseSpeed / Math.max(40, this.speed), 0.85, 1.18) *
       flowTurnMult *
-      brakeTurnMult;
-    const yawCmd = THREE.MathUtils.clamp(ctrl.yaw + ctrl.roll * 0.48, -1, 1);
+      (ctrl.throttle < -0.1 ? (def.brakeTurnBonus || 1.2) : 1.0);
+    // Boost yaw authority slightly at steep pitch so vertical dogfights never feel locked/bricked
+    const pitchComp = 1 / Math.max(0.62, Math.cos(this.pitch));
+    const rollAssist = ctrl.roll * 0.45;
+    const rawYawCmd = ctrl.yaw + rollAssist;
+    const yawCmd = THREE.MathUtils.clamp(rawYawCmd, -1.22, 1.22);
     const pitchCmd = THREE.MathUtils.clamp(ctrl.pitch, -1, 1);
 
-    const targetYawVel = yawCmd * def.yawRate * speedAgility;
-    const targetPitchVel = pitchCmd * def.pitchRate * speedAgility;
-    const yawSmooth = this.isPlayer ? 4.8 : 6.2;
-    const pitchSmooth = this.isPlayer ? 6.5 : 7.0;
+    // Soft elastic cushion near vertical poles instead of hitting a hard brick wall
+    let pitchScale = 1.0;
+    if (this.pitch > 1.15 && pitchCmd > 0) {
+      pitchScale = THREE.MathUtils.clamp((1.38 - this.pitch) / 0.23, 0, 1);
+    } else if (this.pitch < -1.15 && pitchCmd < 0) {
+      pitchScale = THREE.MathUtils.clamp((this.pitch + 1.38) / 0.23, 0, 1);
+    }
+
+    const playerTurnBoost = this.isPlayer ? 1.32 : 1.0;
+    const targetYawVel = yawCmd * def.yawRate * playerTurnBoost * speedAgility * Math.min(1.45, pitchComp);
+    const targetPitchVel = pitchCmd * def.pitchRate * (this.isPlayer ? 1.18 : 1.0) * speedAgility * pitchScale;
+    const yawSmooth = this.isPlayer ? 10.5 : 6.8;
+    const pitchSmooth = this.isPlayer ? 11.5 : 7.4;
 
     this.yawVel += (targetYawVel - this.yawVel) * Math.min(1, dt * yawSmooth);
     this.pitchVel += (targetPitchVel - this.pitchVel) * Math.min(1, dt * pitchSmooth);
 
     this.yaw += this.yawVel * dt;
-    this.pitch = THREE.MathUtils.clamp(this.pitch + this.pitchVel * dt, -1.28, 1.28);
+    this.pitch = THREE.MathUtils.clamp(this.pitch + this.pitchVel * dt, -1.38, 1.38);
 
-    // Graceful banking driven by actual smooth turn velocity
-    const bankFromTurn = THREE.MathUtils.clamp(this.yawVel / Math.max(0.5, def.yawRate), -1, 1);
-    const desiredBank = THREE.MathUtils.clamp(bankFromTurn * 0.96 + ctrl.roll * 0.35, -1.1, 1.1);
-    this.bank += (desiredBank - this.bank) * Math.min(1, def.rollRate * 1.45 * dt);
+    // Fluid, expressive banking driven by turn velocity + manual A/D roll
+    const bankFromTurn = THREE.MathUtils.clamp(this.yawVel / Math.max(0.5, def.yawRate * playerTurnBoost), -1, 1);
+    const desiredBank = THREE.MathUtils.clamp(bankFromTurn * 1.12 + ctrl.roll * 0.48, -1.28, 1.28);
+    this.bank += (desiredBank - this.bank) * Math.min(1, def.rollRate * 2.15 * dt);
 
     // Soft combat-area boundary turn-back so nobody flies off into infinity
     const distFromCenter = Math.hypot(this.position.x, this.position.z);
@@ -607,7 +620,8 @@ export class Aircraft {
         Math.sin(toCenterYaw - this.yaw),
         Math.cos(toCenterYaw - this.yaw)
       );
-      this.yaw += THREE.MathUtils.clamp(diff, -1.4 * dt, 1.4 * dt);
+      const over = THREE.MathUtils.clamp((distFromCenter - WORLD.PLAY_RADIUS) / 140, 0.2, 1);
+      this.yaw += THREE.MathUtils.clamp(diff, -1.5 * over * dt, 1.5 * over * dt);
     }
 
     // Soft ceiling pushdown
