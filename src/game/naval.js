@@ -1,0 +1,1249 @@
+import * as THREE from 'three';
+import { TEAM, TEAM_META, WORLD } from './constants.js';
+import { mergeColoredBoxes } from './voxelBuilder.js';
+
+// ---------------------------------------------------------------------------------------------
+// Naval forces: per team 1 Destructor (2 seats: capitán + artillero), 4 Barcos, 2 Submarinos.
+// Ships share the projectile system with the aircraft (weapons.js) and are hit with a hull
+// capsule test (segmentDistSq). Torpedoes and depth charges are simulated here.
+// ---------------------------------------------------------------------------------------------
+
+export const SHIP_TYPES = {
+  destroyer: {
+    id: 'destroyer',
+    name: 'Destructor',
+    role: 'Escolta pesada',
+    hp: 640,
+    length: 46,
+    beam: 9,
+    hitRadius: 5.6,
+    maxSpeed: 25,
+    accel: 4.2,
+    turnRate: 0.3,
+    respawn: 32,
+    tickets: 8,
+    camDist: 66,
+    camHeight: 24,
+    primary: { speed: 300 },
+    main: {
+      speed: 300,
+      damage: 46,
+      splashRadius: 11,
+      turretDamageMult: 1.6,
+      range: 600,
+      spread: 0.006,
+      boltSize: [0.85, 0.85, 3.6],
+      reload: 1.9
+    },
+    aa: { speed: 560, damage: 7, range: 400, spread: 0.022, boltSize: [0.36, 0.36, 4.6], rate: 11 },
+    depth: { reload: 5.5, damage: 150, radius: 30 }
+  },
+  boat: {
+    id: 'boat',
+    name: 'Barco',
+    role: 'Patrullero',
+    hp: 280,
+    length: 25,
+    beam: 6,
+    hitRadius: 3.9,
+    maxSpeed: 31,
+    accel: 6.5,
+    turnRate: 0.52,
+    respawn: 18,
+    tickets: 3,
+    camDist: 44,
+    camHeight: 17,
+    primary: { speed: 330 },
+    main: {
+      speed: 330,
+      damage: 24,
+      splashRadius: 6,
+      turretDamageMult: 1.3,
+      range: 460,
+      spread: 0.01,
+      boltSize: [0.6, 0.6, 3.0],
+      reload: 0.85
+    },
+    aa: { speed: 540, damage: 6, range: 320, spread: 0.026, boltSize: [0.34, 0.34, 4.2], rate: 7 }
+  },
+  sub: {
+    id: 'sub',
+    name: 'Submarino',
+    role: 'Cazador silencioso',
+    hp: 230,
+    length: 31,
+    beam: 5,
+    hitRadius: 3.4,
+    maxSpeed: 21,
+    accel: 3.6,
+    turnRate: 0.4,
+    respawn: 24,
+    tickets: 4,
+    camDist: 40,
+    camHeight: 13,
+    primary: { speed: 64 },
+    torpedo: { speed: 64, damage: 160, range: 660, reload: 5.5 },
+    oxygenDrain: 1 / 34, // seconds of dive = 34
+    oxygenRefill: 1 / 9
+  }
+};
+
+export const NAVAL_ROSTER = [
+  { type: 'destroyer', count: 1 },
+  { type: 'boat', count: 4 },
+  { type: 'sub', count: 2 }
+];
+
+const SUB_SURFACE_Y = -1.0;
+const SUB_DIVE_Y = -6.1;
+
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _muzzle = new THREE.Vector3();
+const _lead = new THREE.Vector3();
+const _ZERO = new THREE.Vector3();
+
+function wrapAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function clamp(v, a, b) {
+  return v < a ? a : v > b ? b : v;
+}
+
+// Squared distance between segments P0P1 and Q0Q1 (Ericson, Real-Time Collision Detection)
+function segSegDistSq(p0x, p0y, p0z, p1x, p1y, p1z, q0x, q0y, q0z, q1x, q1y, q1z) {
+  const d1x = p1x - p0x, d1y = p1y - p0y, d1z = p1z - p0z;
+  const d2x = q1x - q0x, d2y = q1y - q0y, d2z = q1z - q0z;
+  const rx = p0x - q0x, ry = p0y - q0y, rz = p0z - q0z;
+  const a = d1x * d1x + d1y * d1y + d1z * d1z;
+  const e = d2x * d2x + d2y * d2y + d2z * d2z;
+  const f = d2x * rx + d2y * ry + d2z * rz;
+  let s = 0;
+  let t = 0;
+  if (a <= 1e-8 && e <= 1e-8) {
+    return rx * rx + ry * ry + rz * rz;
+  }
+  if (a <= 1e-8) {
+    t = clamp(f / e, 0, 1);
+  } else {
+    const c = d1x * rx + d1y * ry + d1z * rz;
+    if (e <= 1e-8) {
+      s = clamp(-c / a, 0, 1);
+    } else {
+      const b = d1x * d2x + d1y * d2y + d1z * d2z;
+      const denom = a * e - b * b;
+      s = denom !== 0 ? clamp((b * f - c * e) / denom, 0, 1) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) {
+        t = 0;
+        s = clamp(-c / a, 0, 1);
+      } else if (t > 1) {
+        t = 1;
+        s = clamp((b - c) / a, 0, 1);
+      }
+    }
+  }
+  const cx = p0x + d1x * s - (q0x + d2x * t);
+  const cy = p0y + d1y * s - (q0y + d2y * t);
+  const cz = p0z + d1z * s - (q0z + d2z * t);
+  return cx * cx + cy * cy + cz * cz;
+}
+
+// ------------------------------------ Voxel models ------------------------------------------
+
+const C = {
+  hull: 0x56636f,
+  hullDark: 0x3f4a55,
+  deck: 0xa3adb7,
+  deckWood: 0xb98b5e,
+  super: 0xdde4ea,
+  superShade: 0xc2ccd5,
+  glass: 0x2b4d66,
+  waterline: 0xb83a35,
+  black: 0x2a3036,
+  gun: 0x6d7a87,
+  gunDark: 0x46515c,
+  subHull: 0x2f3a45,
+  subDeck: 0x56636f
+};
+
+function shipBoxes(type, team) {
+  const tc = TEAM_META[team].primary;
+  const ts = TEAM_META[team].secondary;
+  const b = [];
+  const box = (x, y, z, sx, sy, sz, color) => b.push({ x, y, z, sx, sy, sz, color });
+
+  if (type === 'destroyer') {
+    // Hull (bow toward -Z), waterline at y = 0
+    box(0, 0.4, 0, 8, 3.6, 34, C.hull);
+    box(0, 0.6, -19.5, 6.6, 3.2, 5, C.hull);
+    box(0, 0.9, -23.6, 4.4, 2.8, 3.2, C.hull);
+    box(0, 1.2, -26.2, 2.2, 2.4, 2, C.hull);
+    box(0, 0.6, 18.6, 7.2, 3.2, 3.4, C.hull);
+    box(0, -1.1, 0, 8.08, 0.7, 34.2, C.waterline);
+    box(0, -1.0, -19.5, 6.68, 0.6, 5.1, C.waterline);
+    box(0, 2.35, -1, 7.7, 0.3, 37, C.deck);
+    box(0, 2.35, -23.2, 4.2, 0.3, 3.4, C.deck);
+    // Team-colored hull bands near the bow + stern
+    box(0, 1.6, -15, 8.14, 0.7, 4.5, tc);
+    box(0, 1.6, 14.5, 8.14, 0.7, 3, tc);
+    // Bridge
+    box(0, 4.3, -7.5, 5.8, 3.6, 6.4, C.super);
+    box(0, 6.9, -8.2, 4.8, 1.8, 4.4, C.superShade);
+    box(0, 6.95, -10.45, 4.9, 0.7, 0.2, C.glass);
+    box(0, 8.0, -8.2, 5.4, 0.3, 4.9, ts);
+    // Mast + radar
+    box(0, 11.2, -6.6, 0.5, 6.4, 0.5, C.gunDark);
+    box(0, 12.9, -6.6, 4.2, 0.3, 0.3, C.gunDark);
+    box(0, 14.6, -6.6, 1.8, 0.7, 0.7, C.super);
+    // Funnel
+    box(0, 5.4, 1.5, 3.2, 5.6, 4.4, C.superShade);
+    box(0, 8.4, 1.5, 3.4, 0.7, 4.6, C.black);
+    box(0, 7.4, 1.5, 3.3, 0.6, 4.5, tc);
+    // Aft deckhouse (AA platform)
+    box(0, 3.6, 9.2, 5.4, 2.2, 6.4, C.super);
+    // Lifeboats
+    box(3.4, 3.2, 4.8, 1.0, 0.8, 4.2, 0xf08c00);
+    box(-3.4, 3.2, 4.8, 1.0, 0.8, 4.2, 0xf08c00);
+    // Railing details
+    box(3.75, 2.75, -1, 0.15, 0.5, 30, C.superShade);
+    box(-3.75, 2.75, -1, 0.15, 0.5, 30, C.superShade);
+  } else if (type === 'boat') {
+    box(0, 0.35, 0.5, 6, 2.8, 18, C.hull);
+    box(0, 0.6, -10.6, 4.4, 2.4, 4, C.hull);
+    box(0, 0.9, -13.4, 2.2, 2, 2.2, C.hull);
+    box(0, -0.9, 0.5, 6.06, 0.6, 18.2, C.waterline);
+    box(0, 1.9, -0.6, 5.7, 0.26, 21, C.deckWood);
+    box(0, 1.25, -8.6, 6.08, 0.6, 3, tc);
+    // Wheelhouse
+    box(0, 3.4, 1.6, 4.2, 2.8, 5.6, C.super);
+    box(0, 3.9, -1.25, 4.3, 0.8, 0.2, C.glass);
+    box(0, 4.95, 1.6, 4.6, 0.35, 6.0, tc);
+    // Mast with flag
+    box(0, 7.2, 2.8, 0.35, 4.4, 0.35, C.gunDark);
+    box(0, 8.8, 3.6, 0.15, 1.0, 1.6, tc);
+    // Stern box
+    box(0, 2.6, 8.8, 3.6, 1.2, 2.4, C.superShade);
+  } else {
+    // Submarine (rounded via stacked boxes), waterline at y = 0 when surfaced offset applied
+    box(0, 0, 0, 4.4, 3.4, 22, C.subHull);
+    box(0, 0, -12.8, 3.6, 2.8, 3.6, C.subHull);
+    box(0, 0, -15.4, 2.2, 1.8, 1.8, C.subHull);
+    box(0, -0.1, 12.6, 3.4, 2.8, 3.4, C.subHull);
+    box(0, -0.1, 15.0, 2.0, 1.8, 1.6, C.subHull);
+    box(0, 0.25, 0, 4.6, 0.9, 22.2, C.hullDark);
+    box(0, 1.85, -1, 2.2, 0.3, 20, C.subDeck);
+    // Stern planes + rudder
+    box(0, -0.1, 16.6, 6.0, 0.3, 1.4, C.hullDark);
+    box(0, 0.4, 16.6, 0.3, 3.6, 1.4, C.hullDark);
+    // Sail (conning tower)
+    box(0, 3.6, -3.4, 2.4, 3.6, 5.6, C.subHull);
+    box(0, 5.55, -3.4, 2.5, 0.5, 5.7, tc);
+    box(0, 4.2, -3.4, 4.6, 0.3, 1.4, C.hullDark);
+    // Periscope + snorkel
+    box(0, 7.2, -2.6, 0.32, 3.4, 0.32, C.gunDark);
+    box(0, 8.8, -2.85, 0.4, 0.4, 0.8, C.gunDark);
+    box(0, 6.6, -4.6, 0.28, 2.2, 0.28, C.gunDark);
+  }
+  return b;
+}
+
+function turretBoxes(kind) {
+  const base = [];
+  const barrels = [];
+  if (kind === 'main') {
+    base.push({ x: 0, y: 0.8, z: 0.2, sx: 4.2, sy: 1.6, sz: 4.6, color: C.gun });
+    base.push({ x: 0, y: 1.7, z: 0.6, sx: 3.6, sy: 0.3, sz: 3.6, color: C.superShade });
+    barrels.push({ x: 0.75, y: 0, z: -2.6, sx: 0.55, sy: 0.55, sz: 5.2, color: C.gunDark });
+    barrels.push({ x: -0.75, y: 0, z: -2.6, sx: 0.55, sy: 0.55, sz: 5.2, color: C.gunDark });
+  } else if (kind === 'deck') {
+    base.push({ x: 0, y: 0.55, z: 0.2, sx: 2.6, sy: 1.1, sz: 2.6, color: C.gun });
+    base.push({ x: 0, y: 1.25, z: -0.9, sx: 2.4, sy: 1.2, sz: 0.25, color: C.superShade });
+    barrels.push({ x: 0, y: 0, z: -2.0, sx: 0.45, sy: 0.45, sz: 3.6, color: C.gunDark });
+  } else {
+    base.push({ x: 0, y: 0.45, z: 0, sx: 2.0, sy: 0.9, sz: 2.0, color: C.gun });
+    base.push({ x: 0, y: 1.2, z: 0.4, sx: 1.9, sy: 0.9, sz: 0.25, color: C.superShade });
+    barrels.push({ x: 0.42, y: 0, z: -1.5, sx: 0.26, sy: 0.26, sz: 3.0, color: C.gunDark });
+    barrels.push({ x: -0.42, y: 0, z: -1.5, sx: 0.26, sy: 0.26, sz: 3.0, color: C.gunDark });
+  }
+  return { base, barrels };
+}
+
+const TURRET_LAYOUT = {
+  destroyer: [
+    { kind: 'main', x: 0, y: 2.5, z: -15.2, rest: 0, pivotY: 1.0, barrelLen: 5.4 },
+    { kind: 'main', x: 0, y: 2.5, z: 15.6, rest: Math.PI, pivotY: 1.0, barrelLen: 5.4 },
+    { kind: 'aa', x: 0, y: 4.7, z: 9.6, rest: Math.PI, pivotY: 1.0, barrelLen: 3.2 },
+    { kind: 'aa', x: 0, y: 8.15, z: -8.2, rest: 0, pivotY: 0.9, barrelLen: 3.2 }
+  ],
+  boat: [
+    { kind: 'deck', x: 0, y: 2.05, z: -7.2, rest: 0, pivotY: 1.0, barrelLen: 3.9 },
+    { kind: 'aa', x: 0, y: 3.2, z: 8.8, rest: Math.PI, pivotY: 0.9, barrelLen: 3.2 }
+  ],
+  sub: []
+};
+
+const _shipMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.12 });
+const _geoCache = new Map();
+
+function cachedGeo(key, builder) {
+  if (!_geoCache.has(key)) _geoCache.set(key, builder());
+  return _geoCache.get(key);
+}
+
+// --------------------------------------- Ship ----------------------------------------------
+
+export class Ship {
+  constructor({ id, type, team, index, scene }) {
+    this.id = id;
+    this.type = type;
+    this.team = team;
+    this.index = index;
+    this.def = SHIP_TYPES[type];
+    this.isShip = true;
+    this.isPlayer = false;
+    this.playerSeat = null; // 'captain' | 'gunner'
+    const tag = team === TEAM.BLUE ? 'AZ' : 'RJ';
+    this.baseCallsign =
+      type === 'destroyer' ? `${tag}-DESTRUCTOR` : type === 'boat' ? `${tag}-BARCO ${index + 1}` : `${tag}-SUB ${index + 1}`;
+
+    this.position = new THREE.Vector3();
+    this.velocity = new THREE.Vector3();
+    this.forward = new THREE.Vector3(0, 0, -1);
+    this.right = new THREE.Vector3(1, 0, 0);
+    this.up = new THREE.Vector3(0, 1, 0);
+    this.yaw = 0;
+    this.speed = 0;
+    this.throttleSet = 0;
+    this.alive = false;
+    this.hp = this.def.hp;
+    this.maxHp = this.def.hp;
+    this.kills = 0;
+    this.deaths = 0;
+    this.captures = 0;
+    this.turretsDestroyed = 0;
+    this.respawnTimer = 0;
+    this.sinkTimer = 0;
+    this.hitFlashTimer = 0;
+    this.underFireTimer = 0;
+    this.lastAttacker = null;
+    this.lastHitTime = -99;
+
+    // Submarine state
+    this.stealthTimer = 0;
+    this.submerged = false;
+    this.depth = 0; // 0 = surfaced, 1 = periscope depth
+    this.wantDive = false;
+    this.oxygen = 1;
+    this.revealTimer = 0;
+
+    this.controls = { throttle: 0, rudder: 0, firePrimary: false, fireSecondary: false };
+    this.aimPoint = new THREE.Vector3();
+    this.aaAimPoint = new THREE.Vector3();
+    this.torpReload = 0;
+    this.depthReload = 0;
+    this.aaCooldown = 0;
+    this.aaSide = 0;
+    this.wakeTimer = 0;
+    this.smokeTimer = 0;
+    this.bobPhase = Math.random() * 10;
+
+    this.ai = {
+      waypoint: new THREE.Vector3(),
+      retarget: 0,
+      shipTarget: null,
+      airTarget: null,
+      airRetarget: 0,
+      burstTimer: 0,
+      burstOn: true,
+      orbitSign: Math.random() < 0.5 ? -1 : 1,
+      orbitAngle: Math.random() * Math.PI * 2,
+      stuckTimer: 0,
+      reverseTimer: 0,
+      aimJitter: new THREE.Vector3()
+    };
+
+    const tm = TEAM_META[team];
+    this.visual = { debrisColors: [tm.primary, C.hull, C.super, C.black] };
+    this._build(scene);
+  }
+
+  get callsign() {
+    return this.isPlayer ? 'TÚ' : this.baseCallsign;
+  }
+
+  _build(scene) {
+    this.root = new THREE.Group();
+    this.root.visible = false;
+    const hullGeo = cachedGeo(`${this.type}-${this.team}`, () =>
+      mergeColoredBoxes(shipBoxes(this.type, this.team), { jitter: 0.03 })
+    );
+    const hull = new THREE.Mesh(hullGeo, _shipMat);
+    hull.castShadow = true;
+    hull.receiveShadow = true;
+    this.root.add(hull);
+
+    this.turrets = [];
+    for (const t of TURRET_LAYOUT[this.type]) {
+      const geos = cachedGeo(`turret-${t.kind}`, () => {
+        const tb = turretBoxes(t.kind);
+        return { base: mergeColoredBoxes(tb.base), barrels: mergeColoredBoxes(tb.barrels) };
+      });
+      const g = new THREE.Group();
+      g.position.set(t.x, t.y, t.z);
+      g.rotation.y = t.rest;
+      const baseMesh = new THREE.Mesh(geos.base, _shipMat);
+      baseMesh.castShadow = true;
+      g.add(baseMesh);
+      const pivot = new THREE.Group();
+      pivot.position.set(0, t.pivotY, 0);
+      const barrels = new THREE.Mesh(geos.barrels, _shipMat);
+      barrels.castShadow = true;
+      pivot.add(barrels);
+      g.add(pivot);
+      this.root.add(g);
+      this.turrets.push({
+        ...t,
+        group: g,
+        pivot,
+        barrels,
+        yaw: t.rest,
+        pitch: 0,
+        reload: Math.random() * 0.8,
+        recoil: 0
+      });
+    }
+    scene.add(this.root);
+  }
+
+  isDrivenByAI() {
+    return !(this.isPlayer && this.playerSeat === 'captain');
+  }
+
+  isAAByAI() {
+    if (this.type === 'destroyer') return !(this.isPlayer && this.playerSeat === 'gunner');
+    return true; // boats: player fires the deck gun, AA mount stays automatic
+  }
+
+  isMainByAI() {
+    if (this.type === 'destroyer') return !(this.isPlayer && this.playerSeat === 'captain');
+    return !this.isPlayer;
+  }
+
+  spawn(world, slot) {
+    const home = world.spawns[this.team].position;
+    const toCenter = _v1.set(-home.x, 0, -home.z).normalize();
+    const right = _v2.set(-toCenter.z, 0, toCenter.x);
+    let along = 175;
+    let lateral = 0;
+    if (this.type === 'destroyer') {
+      along = 200;
+    } else if (this.type === 'boat') {
+      along = 150;
+      lateral = [-70, 70, -140, 140][this.index % 4];
+    } else {
+      along = 245;
+      lateral = this.index === 0 ? -105 : 105;
+    }
+    const pos = new THREE.Vector3(home.x, 0, home.z).addScaledVector(toCenter, along).addScaledVector(right, lateral);
+    for (let i = 0; i < 14; i++) {
+      if (world.getGroundHeight(pos.x, pos.z, this.def.length * 0.55) <= WORLD.WATER_Y + 0.3) break;
+      pos.addScaledVector(toCenter, 22);
+      pos.addScaledVector(right, lateral >= 0 ? 6 : -6);
+    }
+    this.position.copy(pos);
+    this.yaw = Math.atan2(-toCenter.x, -toCenter.z);
+    this.speed = 0;
+    this.throttleSet = 0;
+    this.hp = this.maxHp;
+    this.alive = true;
+    this.sinkTimer = 0;
+    this.respawnTimer = 0;
+    this.submerged = false;
+    this.depth = 0;
+    this.wantDive = false;
+    this.oxygen = 1;
+    this.stealthTimer = 0;
+    this.torpReload = 1.5;
+    this.depthReload = 0;
+    this.ai.retarget = 0;
+    this.ai.shipTarget = null;
+    this.ai.airTarget = null;
+    this.ai.stuckTimer = 0;
+    this.ai.reverseTimer = 0;
+    for (const t of this.turrets) {
+      t.yaw = t.rest;
+      t.pitch = 0;
+    }
+    this.root.visible = true;
+    this.root.rotation.set(0, this.yaw, 0);
+    this._syncBasis();
+    this._syncVisual(0, 0);
+  }
+
+  _syncBasis() {
+    this.forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    this.right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+  }
+
+  // Hull capsule vs projectile segment (used by weapons.js)
+  segmentDistSq(a, b) {
+    const half = this.def.length * 0.42;
+    const y = this.position.y + (this.type === 'sub' ? 1.2 : 2.2);
+    const fx = this.forward.x * half;
+    const fz = this.forward.z * half;
+    return segSegDistSq(
+      a.x, a.y, a.z, b.x, b.y, b.z,
+      this.position.x + fx, y, this.position.z + fz,
+      this.position.x - fx, y, this.position.z - fz
+    );
+  }
+
+  hullPointDistSq(p) {
+    return this.segmentDistSq(p, p);
+  }
+
+  takeDamage(amount, attacker, now) {
+    if (!this.alive) return false;
+    let dmg = amount;
+    // Armor: light aircraft machine-gun rounds barely scratch a steel hull
+    if (amount < 9000 && attacker && !attacker.isShip && !attacker.isTurret && amount < 20) dmg *= 0.55;
+    this.hp -= dmg;
+    this.hitFlashTimer = 0.08;
+    this.underFireTimer = 2.4;
+    if (attacker && attacker !== this) {
+      this.lastAttacker = attacker;
+      this.lastHitTime = now;
+    }
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.alive = false;
+      this.deaths += 1;
+      this.respawnTimer = this.def.respawn;
+      this.sinkTimer = 7;
+      this.submerged = false;
+      this.stealthTimer = 0;
+      return true;
+    }
+    return false;
+  }
+
+  hideNow() {
+    this.alive = false;
+    this.root.visible = false;
+    this.sinkTimer = 0;
+  }
+
+  // World position of a turret pivot + aim helpers
+  turretWorldPos(t, out) {
+    const cy = Math.cos(this.yaw);
+    const sy = Math.sin(this.yaw);
+    out.set(
+      this.position.x + t.x * cy + t.z * sy,
+      this.root.position.y + t.y + t.pivotY,
+      this.position.z - t.x * sy + t.z * cy
+    );
+    return out;
+  }
+
+  _aimTurret(t, target, dt, rate) {
+    const tp = this.turretWorldPos(t, _v1);
+    const dx = target.x - tp.x;
+    const dy = target.y - tp.y;
+    const dz = target.z - tp.z;
+    const worldYaw = Math.atan2(-dx, -dz);
+    const desiredYaw = wrapAngle(worldYaw - this.yaw);
+    const horiz = Math.hypot(dx, dz);
+    const maxPitch = t.kind === 'aa' ? 1.35 : t.kind === 'deck' ? 0.9 : 0.45;
+    const desiredPitch = clamp(Math.atan2(dy, Math.max(1, horiz)), -0.12, maxPitch);
+    const yErr = wrapAngle(desiredYaw - t.yaw);
+    const step = rate * dt;
+    t.yaw = wrapAngle(t.yaw + clamp(yErr, -step, step));
+    const pErr = desiredPitch - t.pitch;
+    t.pitch += clamp(pErr, -step, step);
+    return Math.abs(yErr) < 0.1 && Math.abs(pErr) < 0.1;
+  }
+
+  _muzzle(t, outPos, outDir) {
+    const tp = this.turretWorldPos(t, outPos);
+    const wy = this.yaw + t.yaw;
+    const cp = Math.cos(t.pitch);
+    outDir.set(-Math.sin(wy) * cp, Math.sin(t.pitch), -Math.cos(wy) * cp);
+    outPos.addScaledVector(outDir, t.barrelLen);
+  }
+
+  _syncVisual(dt, time) {
+    let baseY = 0;
+    if (this.type === 'sub') baseY = THREE.MathUtils.lerp(SUB_SURFACE_Y, SUB_DIVE_Y, this.depth);
+    const bob = Math.sin(time * 1.3 + this.bobPhase) * (this.type === 'boat' ? 0.22 : 0.14);
+    this.root.position.set(this.position.x, baseY + bob, this.position.z);
+    const lean = -this.controls.rudder * clamp(this.speed / this.def.maxSpeed, -1, 1) * (this.type === 'boat' ? 0.09 : 0.05);
+    this.root.rotation.set(
+      Math.sin(time * 0.9 + this.bobPhase) * 0.012,
+      this.yaw,
+      lean + Math.sin(time * 1.1 + this.bobPhase * 1.7) * 0.018
+    );
+    for (const t of this.turrets) {
+      t.group.rotation.y = t.yaw;
+      t.pivot.rotation.x = t.pitch;
+      t.recoil = Math.max(0, t.recoil - dt * 4);
+      t.barrels.position.z = t.recoil * 0.9;
+    }
+  }
+}
+
+// ------------------------------------- Naval forces ------------------------------------------
+
+export class NavalForces {
+  constructor(scene, effects, weapons) {
+    this.scene = scene;
+    this.effects = effects;
+    this.weapons = weapons;
+    this.ships = [];
+    this.time = 0;
+
+    let uid = 1000;
+    for (const team of [TEAM.BLUE, TEAM.RED]) {
+      for (const r of NAVAL_ROSTER) {
+        for (let i = 0; i < r.count; i++) {
+          this.ships.push(new Ship({ id: uid++, type: r.type, team, index: i, scene }));
+        }
+      }
+    }
+
+    // Torpedoes (simple pooled meshes running just under the surface)
+    this.torpedoes = [];
+    const torpGeo = mergeColoredBoxes([
+      { x: 0, y: 0, z: 0, sx: 0.7, sy: 0.7, sz: 4.2, color: 0x39424b },
+      { x: 0, y: 0, z: -2.3, sx: 0.5, sy: 0.5, sz: 0.6, color: 0xc92a2a }
+    ]);
+    for (let i = 0; i < 24; i++) {
+      const m = new THREE.Mesh(torpGeo, _shipMat);
+      m.visible = false;
+      scene.add(m);
+      this.torpedoes.push({ active: false, mesh: m, pos: new THREE.Vector3(), dir: new THREE.Vector3(), life: 0, maxLife: 1, owner: null, team: 0, wake: 0 });
+    }
+
+    // Depth charges (barrels that sink and detonate)
+    this.charges = [];
+    const chargeGeo = mergeColoredBoxes([{ x: 0, y: 0, z: 0, sx: 1.1, sy: 1.4, sz: 1.1, color: 0x2a3036 }]);
+    for (let i = 0; i < 16; i++) {
+      const m = new THREE.Mesh(chargeGeo, _shipMat);
+      m.visible = false;
+      scene.add(m);
+      this.charges.push({ active: false, mesh: m, pos: new THREE.Vector3(), timer: 0, owner: null, team: 0 });
+    }
+  }
+
+  reset(world) {
+    for (const s of this.ships) {
+      s.kills = 0;
+      s.deaths = 0;
+      s.isPlayer = false;
+      s.playerSeat = null;
+      s.spawn(world, 0);
+    }
+    for (const t of this.torpedoes) {
+      t.active = false;
+      t.mesh.visible = false;
+    }
+    for (const c of this.charges) {
+      c.active = false;
+      c.mesh.visible = false;
+    }
+  }
+
+  // The first alive ship of this type that the player can board (prefers the current one)
+  pickShipForPlayer(team, type, current = null) {
+    if (current && current.alive && current.type === type && current.team === team) return current;
+    let best = null;
+    for (const s of this.ships) {
+      if (s.team !== team || s.type !== type || !s.alive || s.sinkTimer > 0) continue;
+      if (!best || s.hp / s.maxHp > best.hp / best.maxHp) best = s;
+    }
+    return best;
+  }
+
+  availability(team) {
+    const out = {};
+    for (const r of NAVAL_ROSTER) {
+      let alive = 0;
+      let minWait = Infinity;
+      for (const s of this.ships) {
+        if (s.team !== team || s.type !== r.type) continue;
+        if (s.alive) alive++;
+        else minWait = Math.min(minWait, s.respawnTimer);
+      }
+      out[r.type] = { alive, total: r.count, wait: alive > 0 ? 0 : minWait === Infinity ? 0 : minWait };
+    }
+    return out;
+  }
+
+  update(dt, ctx) {
+    const { world, aircraft, onDamage, sound, listenerPos } = ctx;
+    this.time += dt;
+    this._aircraftRef = aircraft;
+
+    for (const s of this.ships) {
+      if (!s.alive) {
+        if (s.sinkTimer > 0) this._updateSinking(s, dt);
+        else if (s.respawnTimer > 0) s.respawnTimer = Math.max(0, s.respawnTimer - dt);
+        else if (!ctx.matchEnded) s.spawn(world, 0);
+        continue;
+      }
+
+      s.hitFlashTimer = Math.max(0, s.hitFlashTimer - dt);
+      s.underFireTimer = Math.max(0, s.underFireTimer - dt);
+      s.torpReload = Math.max(0, s.torpReload - dt);
+      s.depthReload = Math.max(0, s.depthReload - dt);
+      for (const t of s.turrets) t.reload = Math.max(0, t.reload - dt);
+
+      if (s.isDrivenByAI()) this._aiDrive(s, dt, world, aircraft);
+      if (s.type === 'sub') this._updateDive(s, dt, aircraft);
+      this._move(s, dt, world);
+
+      // Weapons
+      if (s.type === 'sub') {
+        this._subWeapons(s, dt, world);
+      } else {
+        this._mainGuns(s, dt, world, aircraft, sound);
+        this._aaGuns(s, dt, aircraft, sound);
+        if (s.type === 'destroyer') this._depthCharges(s, dt, sound);
+      }
+
+      this._wake(s, dt);
+      if (s.hp < s.maxHp * 0.45) {
+        s.smokeTimer += dt;
+        if (s.smokeTimer > 0.16) {
+          s.smokeTimer = 0;
+          _v1.copy(s.position);
+          _v1.y = s.root.position.y + 5;
+          this.effects.spawnSmoke(_v1, s.hp < s.maxHp * 0.22);
+        }
+      }
+      s._syncVisual(dt, this.time);
+    }
+
+    // Sonar: destroyers reveal enemy submarines close by
+    for (const sub of this.ships) {
+      if (!sub.alive || sub.type !== 'sub') continue;
+      sub.revealTimer = Math.max(0, sub.revealTimer - dt);
+      for (const d of this.ships) {
+        if (!d.alive || d.type !== 'destroyer' || d.team === sub.team) continue;
+        if (d.position.distanceToSquared(sub.position) < 190 * 190) sub.revealTimer = 1.5;
+      }
+      sub.stealthTimer = sub.submerged && sub.revealTimer <= 0 ? 1 : 0;
+    }
+
+    this._separate(dt);
+    this._updateTorpedoes(dt, world, onDamage, sound, listenerPos);
+    this._updateCharges(dt, onDamage, sound, listenerPos);
+  }
+
+  // ---------------------------------- Movement ---------------------------------------------
+
+  _move(s, dt, world) {
+    const d = s.def;
+    const c = s.controls;
+    let target = c.throttle >= 0 ? c.throttle * d.maxSpeed : c.throttle * d.maxSpeed * 0.4;
+    if (s.type === 'sub' && s.submerged) target *= 0.86;
+    const dv = target - s.speed;
+    s.speed += clamp(dv, -d.accel * 1.5 * dt, d.accel * dt);
+
+    const speedFactor = 0.25 + 0.75 * Math.min(1, Math.abs(s.speed) / (d.maxSpeed * 0.5));
+    s.yaw = wrapAngle(s.yaw + c.rudder * d.turnRate * speedFactor * (s.speed >= -0.5 ? 1 : -1) * dt);
+    s._syncBasis();
+
+    const nx = s.position.x + s.forward.x * s.speed * dt;
+    const nz = s.position.z + s.forward.z * s.speed * dt;
+    const half = d.length * 0.45 * Math.sign(s.speed || 1);
+    const pad = d.beam * 0.55;
+    const blocked =
+      world.getGroundHeight(nx, nz, pad) > WORLD.WATER_Y + 0.3 ||
+      world.getGroundHeight(nx + s.forward.x * half, nz + s.forward.z * half, pad * 0.6) > WORLD.WATER_Y + 0.3;
+    if (blocked) {
+      s.speed *= -0.25;
+      s.ai.stuckTimer += dt;
+    } else {
+      s.position.x = nx;
+      s.position.z = nz;
+      s.ai.stuckTimer = Math.max(0, s.ai.stuckTimer - dt * 0.5);
+    }
+
+    const r = Math.hypot(s.position.x, s.position.z);
+    const maxR = WORLD.PLAY_RADIUS - 40;
+    if (r > maxR) {
+      s.position.x *= maxR / r;
+      s.position.z *= maxR / r;
+      s.speed *= 0.9;
+    }
+    s.position.y = s.type === 'sub' ? THREE.MathUtils.lerp(SUB_SURFACE_Y, SUB_DIVE_Y, s.depth) : 0;
+    s.velocity.copy(s.forward).multiplyScalar(s.speed);
+  }
+
+  _updateDive(s, dt, aircraft) {
+    const d = s.def;
+    if (s.oxygen <= 0.02) s.wantDive = false;
+    const target = s.wantDive ? 1 : 0;
+    s.depth += clamp(target - s.depth, -dt / 2.4, dt / 2.4);
+    s.submerged = s.depth > 0.55;
+    if (s.depth > 0.05) s.oxygen = Math.max(0, s.oxygen - d.oxygenDrain * dt);
+    else s.oxygen = Math.min(1, s.oxygen + d.oxygenRefill * dt);
+  }
+
+  _separate(dt) {
+    const list = this.ships;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (!a.alive) continue;
+      for (let j = i + 1; j < list.length; j++) {
+        const b = list[j];
+        if (!b.alive || a.submerged !== b.submerged) continue;
+        const dx = a.position.x - b.position.x;
+        const dz = a.position.z - b.position.z;
+        const minD = (a.def.length + b.def.length) * 0.3;
+        const dSq = dx * dx + dz * dz;
+        if (dSq > 0.01 && dSq < minD * minD) {
+          const dist = Math.sqrt(dSq);
+          const push = ((minD - dist) / dist) * 0.5;
+          a.position.x += dx * push;
+          a.position.z += dz * push;
+          b.position.x -= dx * push;
+          b.position.z -= dz * push;
+          a.speed *= 0.985;
+          b.speed *= 0.985;
+        }
+      }
+    }
+  }
+
+  _isWater(world, x, z, pad) {
+    return world.getGroundHeight(x, z, pad) <= WORLD.WATER_Y + 0.3 && Math.hypot(x, z) < WORLD.PLAY_RADIUS - 70;
+  }
+
+  // ------------------------------------ AI driving -----------------------------------------
+
+  _nearestEnemyShip(s, maxRange, surfaceOnly = true) {
+    let best = null;
+    let bestD = maxRange * maxRange;
+    for (const o of this.ships) {
+      if (!o.alive || o.team === s.team) continue;
+      if (surfaceOnly && o.submerged) continue;
+      const dSq = s.position.distanceToSquared(o.position);
+      if (dSq < bestD) {
+        bestD = dSq;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  _nearestEnemyPlane(s, aircraft, maxRange) {
+    let best = null;
+    let bestD = maxRange * maxRange;
+    for (const a of aircraft) {
+      if (!a.alive || a.team === s.team || a.stealthTimer > 0) continue;
+      if (a.landingState && a.landingState !== 'AIRBORNE') continue;
+      const dSq = s.position.distanceToSquared(a.position);
+      if (dSq < bestD) {
+        bestD = dSq;
+        best = a;
+      }
+    }
+    return best;
+  }
+
+  _aiDrive(s, dt, world, aircraft) {
+    const ai = s.ai;
+    const c = s.controls;
+    ai.retarget -= dt;
+    if (ai.retarget <= 0) {
+      ai.retarget = 1.6 + Math.random() * 0.8;
+      this._aiChooseWaypoint(s, world);
+    }
+
+    // Stuck recovery: back off and swing the bow away
+    if (ai.reverseTimer > 0) {
+      ai.reverseTimer -= dt;
+      c.throttle = -0.8;
+      c.rudder = ai.orbitSign;
+      return;
+    }
+    if (ai.stuckTimer > 1.2) {
+      ai.stuckTimer = 0;
+      ai.reverseTimer = 2.4;
+      ai.orbitSign *= -1;
+      ai.retarget = 0;
+      return;
+    }
+
+    const dx = ai.waypoint.x - s.position.x;
+    const dz = ai.waypoint.z - s.position.z;
+    const dist = Math.hypot(dx, dz);
+    const desiredYaw = Math.atan2(-dx, -dz);
+    let yawErr = wrapAngle(desiredYaw - s.yaw);
+
+    // Obstacle avoidance: probe ahead + both bows
+    const L = s.def.length;
+    const pad = s.def.beam * 0.7;
+    const probe = (ang, d) => {
+      const y = s.yaw + ang;
+      return this._isWater(world, s.position.x - Math.sin(y) * d, s.position.z - Math.cos(y) * d, pad);
+    };
+    const aheadClear = probe(0, L * 0.9) && probe(0, L * 1.9);
+    if (!aheadClear) {
+      const leftClear = probe(0.55, L * 1.4) && probe(0.9, L * 1.0);
+      const rightClear = probe(-0.55, L * 1.4) && probe(-0.9, L * 1.0);
+      if (leftClear && !rightClear) yawErr = 1;
+      else if (rightClear && !leftClear) yawErr = -1;
+      else yawErr = ai.orbitSign;
+    }
+
+    c.rudder = clamp(yawErr * 2.2, -1, 1);
+    c.throttle = Math.abs(yawErr) > 1.3 ? 0.45 : dist < 30 ? 0.35 : 1;
+    if (!aheadClear) c.throttle = Math.min(c.throttle, 0.5);
+  }
+
+  _aiChooseWaypoint(s, world) {
+    const ai = s.ai;
+    const range = s.type === 'destroyer' ? 620 : s.type === 'boat' ? 480 : 900;
+    const target = this._nearestEnemyShip(s, range, true);
+    ai.shipTarget = target;
+
+    if (s.type === 'destroyer' && !target) {
+      // Hunt revealed submarines with the depth charges
+      for (const o of this.ships) {
+        if (o.alive && o.type === 'sub' && o.team !== s.team && o.revealTimer > 0) {
+          ai.waypoint.set(o.position.x, 0, o.position.z);
+          return;
+        }
+      }
+    }
+
+    if (target) {
+      const standoff = s.type === 'sub' ? 210 : s.type === 'destroyer' ? 300 : 230;
+      ai.orbitAngle += 0.35 * ai.orbitSign;
+      const base = Math.atan2(s.position.z - target.position.z, s.position.x - target.position.x);
+      for (let i = 0; i < 8; i++) {
+        const a = base + ai.orbitSign * (0.45 + i * 0.35);
+        const x = target.position.x + Math.cos(a) * standoff;
+        const z = target.position.z + Math.sin(a) * standoff;
+        if (this._isWater(world, x, z, s.def.beam + 8)) {
+          ai.waypoint.set(x, 0, z);
+          return;
+        }
+      }
+      ai.waypoint.set(target.position.x, 0, target.position.z);
+      return;
+    }
+
+    // No enemy ships around: patrol the waters of the most valuable base
+    let bestBase = world.bases[0];
+    let bestScore = -Infinity;
+    for (let i = 0; i < world.bases.length; i++) {
+      const b = world.bases[i];
+      const d = Math.hypot(b.position.x - s.position.x, b.position.z - s.position.z);
+      let score = -d * 0.0016;
+      if (b.owner !== s.team) score += 1.2;
+      if (b.contested) score += 0.8;
+      if (i === (s.index + (s.type === 'destroyer' ? 2 : s.type === 'sub' ? 1 : 0)) % world.bases.length) score += 0.7;
+      if (score > bestScore) {
+        bestScore = score;
+        bestBase = b;
+      }
+    }
+    ai.orbitAngle += 0.4 * ai.orbitSign;
+    const ring = (bestBase.radius || 120) + (s.type === 'destroyer' ? 70 : 40);
+    for (let i = 0; i < 12; i++) {
+      const a = ai.orbitAngle + i * 0.5 * ai.orbitSign;
+      const x = bestBase.position.x + Math.cos(a) * ring;
+      const z = bestBase.position.z + Math.sin(a) * ring;
+      if (this._isWater(world, x, z, s.def.beam + 10)) {
+        ai.waypoint.set(x, 0, z);
+        ai.orbitAngle = a;
+        return;
+      }
+    }
+    ai.waypoint.set(bestBase.position.x * 0.6, 0, bestBase.position.z * 0.6);
+  }
+
+  // ------------------------------------ Weapons --------------------------------------------
+
+  _mainGuns(s, dt, world, aircraft, sound) {
+    const spec = s.def.main;
+    let wantFire = false;
+    let aim = s.aimPoint;
+    if (s.isMainByAI()) {
+      const ai = s.ai;
+      let target = ai.shipTarget && ai.shipTarget.alive && !ai.shipTarget.submerged ? ai.shipTarget : null;
+      if (target && s.position.distanceTo(target.position) > spec.range * 0.95) target = null;
+      if (!target) target = this._nearestEnemyShip(s, spec.range * 0.95, true);
+      let air = false;
+      if (!target && s.type === 'boat') {
+        target = this._nearestEnemyPlane(s, aircraft, spec.range * 0.6);
+        air = !!target;
+      }
+      if (target) {
+        const dist = s.position.distanceTo(target.position);
+        const tHit = dist / spec.speed;
+        aim = _lead.copy(target.position).addScaledVector(target.velocity, tHit * (air ? 0.85 : 1));
+        if (!air) aim.y = target.position.y + 1.8;
+        // Imperfect gunnery: error shrinks with proximity
+        if (Math.random() < dt * 1.5) {
+          const err = dist * (air ? 0.03 : 0.022);
+          ai.aimJitter.set((Math.random() - 0.5) * err, (Math.random() - 0.5) * err * 0.25, (Math.random() - 0.5) * err);
+        }
+        aim.add(ai.aimJitter);
+        wantFire = true;
+      }
+    } else {
+      wantFire = s.controls.firePrimary;
+    }
+
+    for (const t of s.turrets) {
+      if (t.kind === 'aa') continue;
+      const aligned = s._aimTurret(t, aim, dt, t.kind === 'main' ? 1.1 : 1.8);
+      if (!wantFire || t.reload > 0 || !aligned) continue;
+      s._muzzle(t, _muzzle, _dir);
+      this.weapons.spawnBullet(s, _muzzle, _dir, spec);
+      this.effects.spawnMuzzleFlash(_muzzle, s.velocity, 'artillado');
+      t.reload = spec.reload * (0.92 + Math.random() * 0.16);
+      t.recoil = 1;
+      if (s.isPlayer && sound) sound.playShot('artillado');
+    }
+  }
+
+  _aaGuns(s, dt, aircraft, sound) {
+    const spec = s.def.aa;
+    const ai = s.ai;
+    s.aaCooldown = Math.max(0, s.aaCooldown - dt);
+    let wantFire = false;
+    let aim = s.aaAimPoint;
+    const byAI = s.isAAByAI();
+
+    if (byAI) {
+      ai.airRetarget -= dt;
+      if (ai.airRetarget <= 0 || (ai.airTarget && !ai.airTarget.alive)) {
+        ai.airRetarget = 0.5;
+        ai.airTarget = this._nearestEnemyPlane(s, aircraft, spec.range);
+      }
+      ai.burstTimer -= dt;
+      if (ai.burstTimer <= 0) {
+        ai.burstOn = !ai.burstOn;
+        ai.burstTimer = ai.burstOn ? 0.7 + Math.random() * 0.8 : 0.35 + Math.random() * 0.5;
+      }
+      const tgt = ai.airTarget;
+      if (tgt && tgt.alive) {
+        const dist = s.position.distanceTo(tgt.position);
+        if (dist < spec.range) {
+          aim = _lead.copy(tgt.position).addScaledVector(tgt.velocity, (dist / spec.speed) * 0.9);
+          wantFire = ai.burstOn;
+        }
+      }
+    } else {
+      wantFire = s.controls.firePrimary;
+    }
+
+    for (const t of s.turrets) {
+      if (t.kind !== 'aa') continue;
+      const aligned = s._aimTurret(t, aim, dt, 2.6);
+      if (!wantFire || s.aaCooldown > 0) continue;
+      if (byAI && !aligned) continue;
+      s._muzzle(t, _muzzle, _dir);
+      _muzzle.addScaledVector(s.right, s.aaSide ? 0.42 : -0.42);
+      s.aaSide ^= 1;
+      this.weapons.spawnBullet(s, _muzzle, _dir, spec);
+      if (Math.random() < 0.35) this.effects.spawnMuzzleFlash(_muzzle, s.velocity);
+      t.recoil = 0.5;
+      s.aaCooldown = 1 / spec.rate;
+      if (!byAI && sound && Math.random() < 0.5) sound.playShot('caza');
+    }
+  }
+
+  _depthCharges(s, dt, sound) {
+    let drop = false;
+    if (s.isDrivenByAI()) {
+      for (const o of this.ships) {
+        if (!o.alive || o.type !== 'sub' || o.team === s.team) continue;
+        const sternX = s.position.x - s.forward.x * 20;
+        const sternZ = s.position.z - s.forward.z * 20;
+        if ((o.position.x - sternX) ** 2 + (o.position.z - sternZ) ** 2 < 55 * 55) drop = true;
+      }
+    } else {
+      drop = s.controls.fireSecondary;
+    }
+    if (!drop || s.depthReload > 0) return;
+    s.depthReload = s.def.depth.reload;
+    for (const side of [-1, 1]) {
+      const c = this.charges.find((x) => !x.active);
+      if (!c) break;
+      c.active = true;
+      c.owner = s;
+      c.team = s.team;
+      c.timer = 1.7;
+      c.pos.copy(s.position).addScaledVector(s.forward, -22).addScaledVector(s.right, side * 4);
+      c.pos.y = 2.5;
+      c.mesh.visible = true;
+    }
+    if (s.isPlayer && sound) sound.playSecondary('rockets');
+  }
+
+  _subWeapons(s, dt, world) {
+    const spec = s.def.torpedo;
+    let fire = false;
+    let aimYaw = s.yaw;
+    if (s.isPlayer) {
+      fire = s.controls.firePrimary;
+      const dx = s.aimPoint.x - s.position.x;
+      const dz = s.aimPoint.z - s.position.z;
+      const wanted = Math.atan2(-dx, -dz);
+      aimYaw = s.yaw + clamp(wrapAngle(wanted - s.yaw), -0.6, 0.6);
+    } else {
+      const tgt = this._nearestEnemyShip(s, spec.range * 0.8, true);
+      if (tgt) {
+        const dist = s.position.distanceTo(tgt.position);
+        _lead.copy(tgt.position).addScaledVector(tgt.velocity, dist / spec.speed);
+        const wanted = Math.atan2(-(_lead.x - s.position.x), -(_lead.z - s.position.z));
+        const err = wrapAngle(wanted - s.yaw);
+        if (Math.abs(err) < 0.6) {
+          aimYaw = wanted;
+          fire = true;
+        }
+      }
+      // AI subs dive when threatened and surface to breathe when it is quiet
+      const threat =
+        this._nearestEnemyShip(s, 650, true) || this._nearestEnemyPlane(s, this._aircraftRef || [], 420);
+      if (s.oxygen < 0.12) s.wantDive = false;
+      else if (threat && s.oxygen > 0.3) s.wantDive = true;
+      else if (!threat && s.oxygen < 0.9) s.wantDive = false;
+    }
+    if (!fire || s.torpReload > 0) return;
+    const t = this.torpedoes.find((x) => !x.active);
+    if (!t) return;
+    s.torpReload = spec.reload;
+    t.active = true;
+    t.owner = s;
+    t.team = s.team;
+    t.dir.set(-Math.sin(aimYaw), 0, -Math.cos(aimYaw));
+    t.pos.copy(s.position).addScaledVector(s.forward, s.def.length * 0.5 + 2);
+    t.pos.y = -1.1;
+    t.life = 0;
+    t.maxLife = spec.range / spec.speed;
+    t.wake = 0;
+    t.mesh.visible = true;
+    t.mesh.rotation.set(0, aimYaw, 0);
+    this.effects.spawnWaterSplash(_v1.copy(t.pos), 4);
+  }
+
+  _updateTorpedoes(dt, world, onDamage, sound, listenerPos) {
+    const spec = SHIP_TYPES.sub.torpedo;
+    for (const t of this.torpedoes) {
+      if (!t.active) continue;
+      t.life += dt;
+      t.pos.addScaledVector(t.dir, spec.speed * dt);
+      t.mesh.position.copy(t.pos);
+      t.wake += dt;
+      if (t.wake > 0.05) {
+        t.wake = 0;
+        this.effects.spawnFoam(t.pos, 0.9, t.dir);
+      }
+      let hit = null;
+      for (const s of this.ships) {
+        if (!s.alive || s.team === t.team || s.submerged) continue;
+        const r = s.def.beam * 0.5 + 1.6;
+        _v1.copy(t.pos);
+        _v1.y = s.position.y + (s.type === 'sub' ? 1.2 : 2.2);
+        if (s.hullPointDistSq(_v1) < r * r + 9) {
+          hit = s;
+          break;
+        }
+      }
+      const landHit = world.getGroundHeight(t.pos.x, t.pos.z, 0) > WORLD.WATER_Y + 0.3;
+      if (hit || landHit || t.life >= t.maxLife) {
+        if (hit || landHit) {
+          _v1.copy(t.pos);
+          _v1.y = 0.5;
+          this.effects.spawnWaterSplash(_v1, 16);
+          this.effects.spawnExplosion(_v1, [0xffffff, 0xa5f3fc, 0x3c444c], 0.9);
+          if (sound && listenerPos) sound.playExplosion(_v1.distanceTo(listenerPos));
+        }
+        if (hit) onDamage(t.owner, hit, spec.damage, t.pos);
+        t.active = false;
+        t.mesh.visible = false;
+      }
+    }
+  }
+
+  _updateCharges(dt, onDamage, sound, listenerPos) {
+    for (const c of this.charges) {
+      if (!c.active) continue;
+      c.timer -= dt;
+      c.pos.y = Math.max(-9, c.pos.y - dt * (c.pos.y > 0 ? 9 : 3.5));
+      c.mesh.position.copy(c.pos);
+      c.mesh.rotation.x += dt * 3;
+      if (c.timer > 0) continue;
+      c.active = false;
+      c.mesh.visible = false;
+      _v1.set(c.pos.x, 0.5, c.pos.z);
+      this.effects.spawnWaterSplash(_v1, 18);
+      this.effects.spawnFoam(_v1, 3.2, null);
+      if (sound && listenerPos) sound.playExplosion(_v1.distanceTo(listenerPos) + 120);
+      const spec = SHIP_TYPES.destroyer.depth;
+      for (const s of this.ships) {
+        if (!s.alive || s.type !== 'sub' || s.team === c.team) continue;
+        const d = Math.hypot(s.position.x - c.pos.x, s.position.z - c.pos.z);
+        if (d < spec.radius) {
+          const dmg = Math.round(spec.damage * Math.max(0.25, 1 - d / spec.radius));
+          onDamage(c.owner, s, dmg, _v1);
+        }
+      }
+    }
+  }
+
+  _wake(s, dt) {
+    if (Math.abs(s.speed) < 3) return;
+    s.wakeTimer += dt;
+    const every = s.type === 'boat' ? 0.05 : 0.07;
+    if (s.wakeTimer < every) return;
+    s.wakeTimer = 0;
+    const k = Math.min(1, Math.abs(s.speed) / s.def.maxSpeed);
+    if (s.type === 'sub' && s.submerged) {
+      // Only the periscope cuts the surface
+      _v1.copy(s.position).addScaledVector(s.forward, -2.6);
+      _v1.y = 0;
+      this.effects.spawnFoam(_v1, 0.6 + k * 0.4, s.forward);
+      return;
+    }
+    const half = s.def.length * 0.5;
+    _v1.copy(s.position).addScaledVector(s.forward, -half);
+    _v1.y = 0;
+    this.effects.spawnFoam(_v1, 0.9 + k * 0.9, s.forward);
+    // Bow spray
+    _v2.copy(s.position).addScaledVector(s.forward, half * 0.95);
+    _v2.y = 0;
+    this.effects.spawnFoam(_v2, 0.5 + k * 0.6, s.forward);
+  }
+
+  _updateSinking(s, dt) {
+    s.sinkTimer -= dt;
+    s.root.position.y -= dt * (s.type === 'sub' ? 1.0 : 1.5);
+    s.root.rotation.x += dt * 0.05 * (s.index % 2 ? 1 : -1);
+    s.root.rotation.z += dt * 0.08;
+    s.smokeTimer += dt;
+    if (s.smokeTimer > 0.2 && s.root.position.y > -6) {
+      s.smokeTimer = 0;
+      _v1.copy(s.position);
+      _v1.y = Math.max(1, s.root.position.y + 4);
+      this.effects.spawnSmoke(_v1, true);
+    }
+    if (s.sinkTimer <= 0) {
+      s.root.visible = false;
+    }
+  }
+}
+
+export { segSegDistSq };

@@ -89,6 +89,21 @@ export class BotAI {
         ctrl.throttle = 1;
         if (bot.boostEnergy > 0.45) ctrl.boost = true;
       }
+    } else if (st.mode === 'STRIKE' && combatTarget && combatTarget.isShip) {
+      // Strafing run on an enemy ship: line up low over the water and rake the hull
+      if (combatTarget.submerged) st.decisionTimer = 0;
+      const dist = bot.position.distanceTo(combatTarget.position);
+      const tHit = Math.min(1.6, dist / bot.def.primary.speed);
+      _leadPos.copy(combatTarget.position).addScaledVector(combatTarget.velocity, tHit);
+      _leadPos.y = combatTarget.position.y + 2.2;
+      _desiredPos.copy(_leadPos);
+      if (dist < 70) {
+        // Overfly and extend before the next pass
+        _desiredPos.addScaledVector(bot.forward, 260);
+        _desiredPos.y = 80;
+      }
+      targetAimPos = _leadPos;
+      ctrl.throttle = dist > 320 ? 1 : 0.2;
     } else if (st.mode === 'DOGFIGHT' && combatTarget) {
       const dist = bot.position.distanceTo(combatTarget.position);
       const timeToHit = Math.min(1.4, dist / bot.def.primary.speed);
@@ -270,6 +285,22 @@ export class BotAI {
     );
   }
 
+  _findStrikeShip(bot) {
+    if (!this.navalTargets) return null;
+    const range = bot.classId === 'artillado' ? 700 : 380;
+    let best = null;
+    let bestD = range * range;
+    for (const s of this.navalTargets) {
+      if (!s.alive || s.team === bot.team || s.submerged) continue;
+      const dSq = bot.position.distanceToSquared(s.position);
+      if (dSq < bestD) {
+        bestD = dSq;
+        best = s;
+      }
+    }
+    return best;
+  }
+
   _findNearestEnemy(bot, aircraftList, maxRange) {
     let best = null;
     let bestDistSq = maxRange * maxRange;
@@ -405,6 +436,15 @@ export class BotAI {
     const wantsObjective =
       (bot.classId === 'enjambre' || bot.classId === 'artillado') &&
       (bestBase.owner !== team || bestBase.contested);
+
+    // Naval strike: Artillado hunts ships; the rest only when no plane is worth chasing
+    const ship = this._findStrikeShip(bot);
+    const enemyClose = bestEnemy && bot.position.distanceTo(bestEnemy.position) < 200;
+    if (ship && !enemyClose && (bot.classId === 'artillado' || !bestEnemy) && bot.slotIndex % 3 !== 1) {
+      st.mode = 'STRIKE';
+      st.target = ship;
+      return;
+    }
 
     if (bestEnemy && (!wantsObjective || bot.position.distanceTo(bestEnemy.position) < 165)) {
       st.mode = 'DOGFIGHT';

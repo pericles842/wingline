@@ -723,18 +723,21 @@ export class WeaponSystem {
       const proxRadius = p.kind === 'bullet' && p.splashRadius > 0 ? p.splashRadius * 0.68 : 0;
       for (const target of aircraftList) {
         if (!target.alive || target.team === p.team) continue;
+        if (target.submerged) continue; // submarines under water are immune to guns
         const r = target.def.hitRadius + (p.kind === 'bullet' ? 1.15 : 2.2);
-        const distSq = pointSegmentDistSq(
-          target.position.x,
-          target.position.y,
-          target.position.z,
-          p.prevPos.x,
-          p.prevPos.y,
-          p.prevPos.z,
-          p.pos.x,
-          p.pos.y,
-          p.pos.z
-        );
+        const distSq = target.isShip
+          ? target.segmentDistSq(p.prevPos, p.pos)
+          : pointSegmentDistSq(
+              target.position.x,
+              target.position.y,
+              target.position.z,
+              p.prevPos.x,
+              p.prevPos.y,
+              p.prevPos.z,
+              p.pos.x,
+              p.pos.y,
+              p.pos.z
+            );
         if (distSq <= r * r) {
           hitPlane = target;
           break;
@@ -978,18 +981,21 @@ export class WeaponSystem {
   _applySplash(p, aircraftList, world, onDamage, onStructureDamage, excludePlane = null, excludeBase = null) {
     for (const target of aircraftList) {
       if (!target.alive || target.team === p.team || target === excludePlane) continue;
+      if (target.submerged) continue;
       const effR = p.splashRadius + target.def.hitRadius;
-      const dSq = pointSegmentDistSq(
-        target.position.x,
-        target.position.y,
-        target.position.z,
-        p.prevPos.x,
-        p.prevPos.y,
-        p.prevPos.z,
-        p.pos.x,
-        p.pos.y,
-        p.pos.z
-      );
+      const dSq = target.isShip
+        ? target.segmentDistSq(p.prevPos, p.pos)
+        : pointSegmentDistSq(
+            target.position.x,
+            target.position.y,
+            target.position.z,
+            p.prevPos.x,
+            p.prevPos.y,
+            p.prevPos.z,
+            p.pos.x,
+            p.pos.y,
+            p.pos.z
+          );
       if (dSq <= effR * effR) {
         const dist = Math.max(0, Math.sqrt(dSq) - target.def.hitRadius);
         const falloff = Math.max(0.2, 1 - dist / Math.max(1, p.splashRadius));

@@ -100,9 +100,162 @@ export class HUD {
     this.damageArcs = [];
     this.toastTimer = 0;
 
+    // Step 1 unit picker (plane / destroyer seats / boat / submarine)
+    this.elUnitPicker = document.getElementById('unit-picker');
+    this.elPlaneConfig = document.getElementById('plane-config');
+    this.elBtnUnitBack = document.getElementById('btn-unit-back');
+    this.elKeysPlane = document.getElementById('menu-keys-plane');
+    this.elKeysNaval = document.getElementById('menu-keys-naval');
+    this.unitButtons = Array.from(document.querySelectorAll('.unit-btn'));
+    this.seatButtons = Array.from(document.querySelectorAll('.seat-btn'));
+    this.elSeatRow = document.getElementById('seat-row');
+    this.menuView = 'picker';
+    this._availKey = '';
+    this.navalMode = false;
+
     this._buildClassCards();
     this._bindButtons();
+    this.setMenuView('picker');
     this.resize();
+  }
+
+  setMenuView(view) {
+    this.menuView = view;
+    const picker = view === 'picker';
+    this.elUnitPicker?.classList.toggle('hidden', !picker);
+    this.elSeatRow?.classList.add('hidden');
+    this.elPlaneConfig?.classList.toggle('hidden', picker);
+    this.elKeysPlane?.classList.toggle('hidden', picker);
+    this.elKeysNaval?.classList.toggle('hidden', !picker);
+  }
+
+  // av: { destroyer: {alive,total,wait}, boat: {...}, sub: {...} }, lockSeconds: respawn countdown
+  setUnitAvailability(av, lockSeconds = 0) {
+    const key = JSON.stringify(av) + '|' + Math.ceil(lockSeconds);
+    if (key === this._availKey) return;
+    this._availKey = key;
+    for (const btn of this.unitButtons) {
+      const unit = btn.dataset.unit;
+      if (unit === 'plane') {
+        btn.disabled = false;
+        continue;
+      }
+      const type = unit;
+      const info = av[type];
+      const slot = btn.querySelector('.unit-slot');
+      if (!info) continue;
+      if (info.alive <= 0) {
+        btn.disabled = true;
+        if (slot) slot.textContent = `HUNDIDO · ${Math.ceil(info.wait)}s`;
+      } else {
+        btn.disabled = lockSeconds > 0;
+        if (slot) slot.textContent = lockSeconds > 0 ? `ESPERA ${Math.ceil(lockSeconds)}s` : `${info.alive} / ${info.total} A FLOTE`;
+      }
+      if (type === 'destroyer') {
+        for (const sb of this.seatButtons) sb.disabled = btn.disabled;
+        if (btn.disabled) this.elSeatRow?.classList.add('hidden');
+      }
+    }
+  }
+
+  setNavalMode(on) {
+    this.navalMode = on;
+    if (on) {
+      this.elFlightPanel.classList.add('hidden');
+      this.elRadarFrame.classList.remove('hidden');
+    }
+  }
+
+  // Naval HUD: base markers, unit markers, reticle (same round cursor), radar and a ship panel
+  drawNaval(state) {
+    const { world, ship, unitList, camera, mousePos } = state;
+    const ctx = this.ctx;
+    if (!ship || !ship.alive) return;
+    camera.getWorldDirection(_camForward);
+    this._drawBaseMarkers(ctx, world, ship, camera);
+    this._drawAircraftMarkers(ctx, unitList, ship, null, camera);
+    this._drawReticleAndAim(ctx, ship, null, false, mousePos, camera);
+    this._drawRadar(ctx, world, unitList, ship);
+    this._drawShipPanel(ctx, ship);
+  }
+
+  _drawShipPanel(ctx, ship) {
+    const w = 250;
+    const h = ship.type === 'sub' ? 128 : 112;
+    const x = this.width - w - 16;
+    const y = this.height - h - 16;
+    ctx.save();
+    ctx.fillStyle = 'rgba(13, 24, 36, 0.5)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+    ctx.lineWidth = 1;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+
+    const seat =
+      ship.type === 'destroyer' ? (ship.playerSeat === 'gunner' ? ' · ARTILLERO' : ' · CAPITÁN') : '';
+    ctx.font = '700 11px ui-monospace, Consolas, monospace';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(`${ship.def.name.toUpperCase()}${seat}`, x + 12, y + 10);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fillText(`${Math.round(Math.abs(ship.speed) * 1.94)} NUDOS`, x + w - 12, y + 10);
+
+    let row = y + 32;
+    const bar = (label, pct, color, right) => {
+      ctx.textAlign = 'left';
+      ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
+      ctx.fillStyle = 'rgba(255,255,255,0.72)';
+      ctx.fillText(label, x + 12, row);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(right, x + w - 12, row);
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      ctx.fillRect(x + 12, row + 13, w - 24, 3);
+      ctx.fillStyle = color;
+      ctx.fillRect(x + 12, row + 13, (w - 24) * Math.max(0, Math.min(1, pct)), 3);
+      row += 24;
+    };
+
+    bar('CASCO', ship.hp / ship.maxHp, '#ffffff', `${Math.ceil(ship.hp)} / ${ship.maxHp}`);
+    const thr = ship.controls.throttle;
+    bar(
+      'MÁQUINAS',
+      Math.abs(thr),
+      thr < 0 ? '#ffa94d' : '#4dabf7',
+      thr < -0.05 ? 'ATRÁS' : thr > 0.95 ? 'A TODA MÁQUINA' : thr > 0.05 ? `${Math.round(thr * 100)}%` : 'PARADO'
+    );
+
+    if (ship.type === 'sub') {
+      const t = ship.def.torpedo.reload;
+      bar('TORPEDO', 1 - ship.torpReload / t, '#38d9a9', ship.torpReload <= 0 ? 'LISTO · CLIC' : `${ship.torpReload.toFixed(1)}s`);
+      bar(
+        ship.submerged ? 'SUMERGIDO · OXÍGENO' : 'SUPERFICIE · OXÍGENO',
+        ship.oxygen,
+        ship.oxygen < 0.25 ? '#ff5c5c' : '#74c0fc',
+        ship.wantDive ? 'SHIFT EMERGER' : 'SHIFT SUMERGIR'
+      );
+    } else if (ship.type === 'destroyer' && ship.playerSeat === 'gunner') {
+      bar('ANTIAÉREA', 1, '#ffd43b', 'CLIC DISPARAR');
+    } else {
+      let ready = 0;
+      let mains = 0;
+      for (const t of ship.turrets) {
+        if (t.kind === 'aa') continue;
+        mains++;
+        ready += 1 - t.reload / ship.def.main.reload;
+      }
+      const label = ship.type === 'destroyer' ? 'CAÑONES · CARGAS F' : 'CAÑÓN DE CUBIERTA';
+      const right =
+        ship.type === 'destroyer'
+          ? ship.depthReload > 0
+            ? `CARGAS ${ship.depthReload.toFixed(1)}s`
+            : 'CARGAS LISTAS'
+          : 'CLIC DISPARAR';
+      bar(label, mains ? ready / mains : 0, '#ffd43b', right);
+    }
+    ctx.restore();
   }
 
   _buildClassCards() {
@@ -124,6 +277,23 @@ export class HUD {
   }
 
   _bindButtons() {
+    for (const btn of this.unitButtons) {
+      btn.addEventListener('click', () => {
+        const unit = btn.dataset.unit;
+        if (unit === 'plane') {
+          this.setMenuView('plane');
+        } else if (unit === 'destroyer') {
+          // One destroyer, two seats: reveal the seat choice under the button
+          this.elSeatRow?.classList.toggle('hidden');
+        } else {
+          this.callbacks.onDeployNaval?.(unit);
+        }
+      });
+    }
+    for (const btn of this.seatButtons) {
+      btn.addEventListener('click', () => this.callbacks.onDeployNaval?.(btn.dataset.unit));
+    }
+    this.elBtnUnitBack?.addEventListener('click', () => this.setMenuView('picker'));
     this.elBtnDeploy.addEventListener('click', () => {
       this.callbacks.onDeploy(this.selectedClassId, this.selectedSpawnMode);
     });
@@ -245,6 +415,7 @@ export class HUD {
     this.elDeployOverlay.classList.add('hidden');
     this.elFlightPanel.classList.remove('hidden');
     this.elRadarFrame.classList.remove('hidden');
+    this.navalMode = false;
   }
 
   showMatchEnd(winnerTeam, tickets, player, reason = 'tickets') {

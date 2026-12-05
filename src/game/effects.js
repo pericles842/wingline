@@ -625,6 +625,30 @@ export class VoxelEffects {
     }
   }
 
+  // Flat white sea foam: ship wakes, bow spray, torpedo tracks, depth-charge boils
+  spawnFoam(pos, size = 1, dir = null) {
+    const n = size > 2 ? 6 : 2;
+    for (let i = 0; i < n; i++) {
+      const spread = size * 1.2;
+      this._allocSolid({
+        x: pos.x + (Math.random() - 0.5) * spread,
+        y: WORLD.WATER_Y + 0.25,
+        z: pos.z + (Math.random() - 0.5) * spread,
+        vx: dir ? -dir.x * 2 + (Math.random() - 0.5) * 2.5 : (Math.random() - 0.5) * 6,
+        vy: size > 2 ? Math.random() * 3 : 0.4,
+        vz: dir ? -dir.z * 2 + (Math.random() - 0.5) * 2.5 : (Math.random() - 0.5) * 6,
+        vry: (Math.random() - 0.5) * 1.2,
+        size: size * (0.3 + Math.random() * 0.2),
+        peak: size * (0.55 + Math.random() * 0.3),
+        endSize: 0.05,
+        maxLife: 0.9 + Math.random() * 0.7,
+        gravity: size > 2 ? -6 : 0,
+        drag: 0.95,
+        color: Math.random() > 0.3 ? 0xffffff : 0xd3f9ff
+      });
+    }
+  }
+
   spawnWaterWake(pos, rightVec, forwardVec, intensity = 1) {
     // Low-altitude twin foam wake & spray kicked up by aircraft skimming over the sea!
     for (const side of [-1, 1]) {

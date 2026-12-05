@@ -157,6 +157,44 @@
 
           <div id="deploy-status" class="deploy-status hidden"></div>
 
+          <!-- Step 1: choose what to command (plane / destroyer seats / boat / submarine) -->
+          <div id="unit-picker" class="unit-picker">
+            <span class="selector-kicker">¿QUÉ VAS A COMANDAR?</span>
+            <button type="button" class="unit-btn" data-unit="plane">
+              <span class="unit-name">AVIÓN</span>
+              <span class="unit-sub">Caza · Enjambre · Artillado</span>
+              <span class="unit-slot">10 / EQUIPO</span>
+            </button>
+            <button type="button" class="unit-btn" data-unit="destroyer">
+              <span class="unit-name">DESTRUCTOR</span>
+              <span class="unit-sub">1 por equipo · 2 puestos: capitán y artillero</span>
+              <span class="unit-slot" data-slot="destroyer">1 / EQUIPO</span>
+            </button>
+            <div id="seat-row" class="seat-row hidden">
+              <button type="button" class="seat-btn" data-unit="destroyer-captain">
+                <span class="unit-name">CAPITÁN</span>
+                <span class="unit-sub">Conduce y dispara los cañones · cargas F</span>
+              </button>
+              <button type="button" class="seat-btn" data-unit="destroyer-gunner">
+                <span class="unit-name">ARTILLERO</span>
+                <span class="unit-sub">Antiaérea contra aviones</span>
+              </button>
+            </div>
+            <button type="button" class="unit-btn" data-unit="boat">
+              <span class="unit-name">BARCO</span>
+              <span class="unit-sub">Cañón de cubierta + antiaérea automática</span>
+              <span class="unit-slot" data-slot="boat">4 / EQUIPO</span>
+            </button>
+            <button type="button" class="unit-btn" data-unit="sub">
+              <span class="unit-name">SUBMARINO</span>
+              <span class="unit-sub">Torpedos · se sumerge (invisible)</span>
+              <span class="unit-slot" data-slot="sub">2 / EQUIPO</span>
+            </button>
+          </div>
+
+          <div id="plane-config" class="plane-config">
+          <button type="button" id="btn-unit-back" class="unit-back">‹ CAMBIAR UNIDAD</button>
+
           <!-- Aircraft Class Selector (< CAZA >) -->
           <div class="selector-block">
             <div class="selector-row">
@@ -209,10 +247,20 @@
             <span class="cta-corner br"></span>
             <span id="btn-deploy-label">DESPEGAR</span>
           </button>
+          </div>
         </div>
 
         <!-- Subtle Bottom Controls Hint -->
-        <div class="menu-footer-keys">
+        <div id="menu-keys-naval" class="menu-footer-keys hidden">
+          <span><b>W / S</b> MÁQUINAS</span>
+          <span><b>A / D</b> TIMÓN</span>
+          <span><b>RATÓN</b> APUNTAR</span>
+          <span><b>CLIC</b> DISPARAR</span>
+          <span><b>F / CLIC DER.</b> CARGAS (DESTRUCTOR)</span>
+          <span><b>SHIFT</b> SUMERGIR (SUB)</span>
+          <span><b>Q / E</b> GIRAR CÁMARA</span>
+        </div>
+        <div id="menu-keys-plane" class="menu-footer-keys">
           <span><b>RATÓN</b> APUNTAR</span>
           <span><b>W / S</b> VELOCIDAD</span>
           <span><b>A / D</b> ALABEO</span>

@@ -1129,3 +1129,125 @@ body.is-flying button {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- Step 1: unit picker (plane / destroyer seats / boat / submarine) ---------- */
+.unit-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.unit-picker .selector-kicker {
+  margin-bottom: 2px;
+}
+
+.unit-btn {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  row-gap: 2px;
+  text-align: left;
+  padding: 10px 14px;
+  color: #ffffff;
+  background: rgba(13, 24, 36, 0.38);
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  font-family: var(--mono);
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.unit-btn:hover:not(:disabled) {
+  background: #ffffff;
+  color: var(--ink);
+  border-color: #ffffff;
+}
+
+.unit-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.unit-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.unit-name {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.unit-sub {
+  grid-column: 1;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  opacity: 0.72;
+}
+
+.unit-slot {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  opacity: 0.8;
+}
+
+.plane-config {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.unit-back {
+  align-self: flex-start;
+  padding: 4px 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--text-dim);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.unit-back:hover {
+  color: #ffffff;
+}
+
+.seat-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: -2px;
+}
+
+.seat-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  padding: 9px 12px;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1.5px solid rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  font-family: var(--mono);
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.seat-btn:hover:not(:disabled) {
+  background: #ffffff;
+  color: var(--ink);
+}
+
+.seat-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.seat-btn .unit-name {
+  font-size: 12px;
+}
