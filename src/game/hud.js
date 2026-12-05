@@ -167,40 +167,139 @@ export class HUD {
     }
   }
 
-  // Naval HUD: base markers, unit markers, reticle (same round cursor), radar and a ship panel
+  // Naval HUD: base markers, unit markers (within firing range), lead pip, reticle, zone banner, radar and ship panel
   drawNaval(state) {
-    const { world, ship, unitList, camera, mousePos } = state;
+    const { world, ship, unitList, torpedoes = null, camera, lockedTarget = null, leadAssistActive = false, mousePos } = state;
     const ctx = this.ctx;
     if (!ship || !ship.alive) return;
     camera.getWorldDirection(_camForward);
+    this._updateNavalZoneBanner(world, ship);
     this._drawBaseMarkers(ctx, world, ship, camera);
-    this._drawAircraftMarkers(ctx, unitList, ship, null, camera);
-    this._drawReticleAndAim(ctx, ship, null, false, mousePos, camera);
-    this._drawRadar(ctx, world, unitList, ship);
+    this._drawAircraftMarkers(ctx, unitList, ship, lockedTarget, camera);
+    this._drawReticleAndAim(ctx, ship, lockedTarget, leadAssistActive, mousePos, camera);
+    this._drawNavalReticleStatus(ctx, ship, mousePos);
+    this._drawRadar(ctx, world, unitList, ship, torpedoes);
     this._drawShipPanel(ctx, ship);
   }
 
+  _updateNavalZoneBanner(world, ship) {
+    let activeBase = null;
+    for (const b of world.bases) {
+      const dx = ship.position.x - b.position.x;
+      const dz = ship.position.z - b.position.z;
+      const r = b.radius + 10;
+      if (dx * dx + dz * dz <= r * r) {
+        activeBase = b;
+        break;
+      }
+    }
+    if (!activeBase) {
+      this.elZoneBanner.classList.add('hidden');
+      this.elZoneSub?.classList.add('hidden');
+      return;
+    }
+
+    this.elZoneBanner.classList.remove('hidden');
+    this.elZoneTitle.textContent = `BASE ${activeBase.id} · ${activeBase.name.toUpperCase()}`;
+
+    if (ship.type !== 'boat') {
+      this.elZoneStatus.textContent =
+        activeBase.owner === TEAM.BLUE ? `ALIADA · ${activeBase.perk.short}` : 'NO CAPTURA · SOLO BARCOS Y AVIONES';
+      this.elZoneStatus.style.color = activeBase.owner === TEAM.BLUE ? 'var(--teal)' : 'var(--amber)';
+      this.elZoneBarFill.style.width = `${Math.abs(activeBase.progress) * 100}%`;
+      this.elZoneBarFill.style.background = activeBase.progress >= 0 ? 'var(--blue)' : 'var(--red)';
+      if (this.elZoneSub) {
+        this.elZoneSub.innerHTML = `<span>AZUL ${activeBase.blueCount} vs ${activeBase.redCount} ROJO</span><span>ESCOLTA LA ZONA PARA TUS BARCOS Y AVIONES</span>`;
+        this.elZoneSub.classList.remove('hidden');
+      }
+      return;
+    }
+
+    if (activeBase.contested) {
+      this.elZoneStatus.textContent = 'EN DISPUTA';
+      this.elZoneStatus.style.color = 'var(--amber)';
+    } else if (activeBase.owner === TEAM.BLUE && activeBase.progress >= 0.99) {
+      this.elZoneStatus.textContent = `ALIADA · ${activeBase.perk.short}`;
+      this.elZoneStatus.style.color = 'var(--teal)';
+    } else if (activeBase.capturingTeam === TEAM.BLUE) {
+      this.elZoneStatus.textContent = activeBase.owner === TEAM.RED ? 'NEUTRALIZANDO' : 'CAPTURANDO';
+      this.elZoneStatus.style.color = 'var(--blue)';
+    } else {
+      this.elZoneStatus.textContent = 'ZONA ENEMIGA';
+      this.elZoneStatus.style.color = 'var(--red)';
+    }
+    this.elZoneBarFill.style.width = `${Math.abs(activeBase.progress) * 100}%`;
+    this.elZoneBarFill.style.background = activeBase.progress >= 0 ? 'var(--blue)' : 'var(--red)';
+    if (this.elZoneSub) {
+      this.elZoneSub.innerHTML = `<span>AZUL ${activeBase.blueCount} vs ${activeBase.redCount} ROJO</span><span>BARCO CAPTURANDO · ${activeBase.perk.short}</span>`;
+      this.elZoneSub.classList.remove('hidden');
+    }
+  }
+
+  _drawNavalReticleStatus(ctx, ship, mousePos) {
+    // Only show a compact reload bar while reloading so the reticle stays completely clean when ready
+    let pct = 1;
+    let text = '';
+
+    if (ship.type === 'sub') {
+      if (ship.torpReload <= 0.05) return;
+      pct = Math.max(0, Math.min(1, 1 - ship.torpReload / ship.def.torpedo.reload));
+      text = `${ship.torpReload.toFixed(1)}s`;
+    } else if (ship.type === 'destroyer' && ship.playerSeat === 'gunner') {
+      return;
+    } else {
+      let ready = 0;
+      let mains = 0;
+      for (const t of ship.turrets) {
+        if (t.kind === 'aa') continue;
+        mains++;
+        ready += Math.max(0, 1 - t.reload / ship.def.main.reload);
+      }
+      pct = mains ? ready / mains : 1;
+      if (pct >= 0.98) return;
+      text = 'RECARGA';
+    }
+
+    const cx = THREE.MathUtils.clamp(mousePos ? mousePos.x : this.width * 0.5, 22, this.width - 22);
+    const cy = THREE.MathUtils.clamp(mousePos ? mousePos.y : this.height * 0.5, 22, this.height - 22);
+
+    ctx.save();
+    ctx.translate(cx, cy + 26);
+    const w = 34;
+    ctx.fillStyle = 'rgba(12, 22, 34, 0.45)';
+    ctx.fillRect(-w / 2, 0, w, 3);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+    ctx.fillRect(-w / 2, 0, w * pct, 3);
+    ctx.font = '700 8.5px ui-monospace, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+    ctx.fillText(text, 0, 5);
+    ctx.restore();
+  }
+
   _drawShipPanel(ctx, ship) {
-    const w = 250;
-    const h = ship.type === 'sub' ? 128 : 112;
+    const isGunner = ship.type === 'destroyer' && ship.playerSeat === 'gunner';
+    const w = 264;
+    const h = ship.type === 'sub' ? 154 : isGunner ? 112 : 136;
     const x = this.width - w - 16;
     const y = this.height - h - 16;
     ctx.save();
-    ctx.fillStyle = 'rgba(13, 24, 36, 0.5)';
+    ctx.fillStyle = 'rgba(13, 24, 36, 0.54)';
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
     ctx.lineWidth = 1;
     ctx.fillRect(x, y, w, h);
     ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
 
     const seat =
-      ship.type === 'destroyer' ? (ship.playerSeat === 'gunner' ? ' · ARTILLERO' : ' · CAPITÁN') : '';
+      ship.type === 'destroyer' ? (isGunner ? ' · ARTILLERO' : ' · CAPITÁN') : ship.type === 'boat' ? ' · CAPTURA' : '';
     ctx.font = '700 11px ui-monospace, Consolas, monospace';
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
     ctx.fillText(`${ship.def.name.toUpperCase()}${seat}`, x + 12, y + 10);
     ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fillStyle = ship.boosting ? '#ffd43b' : 'rgba(255,255,255,0.75)';
     ctx.fillText(`${Math.round(Math.abs(ship.speed) * 1.94)} NUDOS`, x + w - 12, y + 10);
 
     let row = y + 32;
@@ -219,33 +318,48 @@ export class HUD {
       row += 24;
     };
 
-    bar('CASCO', ship.hp / ship.maxHp, '#ffffff', `${Math.ceil(ship.hp)} / ${ship.maxHp}`);
+    bar('CASCO', ship.hp / ship.maxHp, ship.hp < ship.maxHp * 0.35 ? '#ff5c5c' : '#ffffff', `${Math.ceil(ship.hp)} / ${ship.maxHp}`);
     const thr = ship.controls.throttle;
     bar(
       'MÁQUINAS',
       Math.abs(thr),
-      thr < 0 ? '#ffa94d' : '#4dabf7',
-      thr < -0.05 ? 'ATRÁS' : thr > 0.95 ? 'A TODA MÁQUINA' : thr > 0.05 ? `${Math.round(thr * 100)}%` : 'PARADO'
+      ship.boosting ? '#ffd43b' : thr < 0 ? '#ffa94d' : '#4dabf7',
+      ship.boosting ? 'TURBO' : thr < -0.05 ? 'ATRÁS' : thr > 0.95 ? 'A TODA MÁQUINA' : thr > 0.05 ? `${Math.round(thr * 100)}%` : 'PARADO · X'
     );
 
     if (ship.type === 'sub') {
       const t = ship.def.torpedo.reload;
-      bar('TORPEDO', 1 - ship.torpReload / t, '#38d9a9', ship.torpReload <= 0 ? 'LISTO · CLIC' : `${ship.torpReload.toFixed(1)}s`);
+      bar('TORPEDO', 1 - ship.torpReload / t, '#74c0fc', ship.torpReload <= 0.05 ? 'LISTO · CLIC' : `${ship.torpReload.toFixed(1)}s`);
       bar(
         ship.submerged ? 'SUMERGIDO · OXÍGENO' : 'SUPERFICIE · OXÍGENO',
         ship.oxygen,
         ship.oxygen < 0.25 ? '#ff5c5c' : '#74c0fc',
         ship.wantDive ? 'SHIFT EMERGER' : 'SHIFT SUMERGIR'
       );
-    } else if (ship.type === 'destroyer' && ship.playerSeat === 'gunner') {
-      bar('ANTIAÉREA', 1, '#ffd43b', 'CLIC DISPARAR');
+      // Clear stealth visibility badge for the submarine pilot
+      const hidden = ship.revealTimer <= 0;
+      const statusCol = hidden ? '#74c0fc' : ship.revealReason === 'attack' ? '#ffd43b' : '#ff6b6b';
+      const statusTxt = hidden
+        ? 'OCULTO · INVISIBLE AL ENEMIGO'
+        : ship.revealReason === 'attack'
+          ? `VISIBLE AL ATACAR · ${ship.revealTimer.toFixed(1)}s`
+          : `DETECTADO POR SONAR · ${ship.revealTimer.toFixed(1)}s`;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+      ctx.fillRect(x + 12, row - 2, w - 24, 18);
+      ctx.fillStyle = statusCol;
+      ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(statusTxt, x + w * 0.5, row + 2);
+    } else if (isGunner) {
+      bar('ANTIAÉREA', 1, '#ffd43b', 'CLIC DISPARAR · Q/E GIRAR');
     } else {
+      bar('TURBO', ship.boostEnergy, '#ffd43b', ship.boosting ? 'ACTIVO' : 'SHIFT IMPULSO');
       let ready = 0;
       let mains = 0;
       for (const t of ship.turrets) {
         if (t.kind === 'aa') continue;
         mains++;
-        ready += 1 - t.reload / ship.def.main.reload;
+        ready += Math.max(0, 1 - t.reload / ship.def.main.reload);
       }
       const label = ship.type === 'destroyer' ? 'CAÑONES · CARGAS F' : 'CAÑÓN DE CUBIERTA';
       const right =
@@ -430,7 +544,7 @@ export class HUD {
     if (this.elEndKicker) {
       this.elEndKicker.textContent =
         reason === 'domination'
-          ? 'VICTORIA POR DOMINIO TOTAL (5 BASES)'
+          ? 'VICTORIA POR DOMINIO TOTAL (4 BASES)'
           : 'VICTORIA POR AGOTAMIENTO DE REFUERZOS';
     }
     this.elEndTitle.textContent = blueWon ? 'Victoria del Equipo Azul' : 'Victoria del Equipo Rojo';
@@ -445,21 +559,27 @@ export class HUD {
     this.elEndOverlay.classList.add('hidden');
   }
 
-  setScoreboardVisible(visible, aircraftList) {
+  setScoreboardVisible(visible, entries) {
     this.elScoreboard.classList.toggle('hidden', !visible);
     if (!visible) return;
 
     const renderTeam = (teamId, tbody) => {
-      const list = aircraftList
+      const list = entries
         .filter((a) => a.team === teamId)
-        .sort((a, b) => b.kills * 3 + b.captures * 4 - (a.kills * 3 + a.captures * 4));
+        .sort((a, b) => {
+          const sa = a.kills * 3 + a.captures * 4;
+          const sb = b.kills * 3 + b.captures * 4;
+          if (sb !== sa) return sb - sa;
+          if (a.isPlayer !== b.isPlayer) return a.isPlayer ? -1 : 1;
+          return 0;
+        });
 
       tbody.innerHTML = list
         .map(
           (a) => `
           <tr class="${a.isPlayer ? 'is-player' : ''} ${!a.alive ? 'is-dead' : ''}">
             <td>${a.callsign}</td>
-            <td>${a.def.name}</td>
+            <td>${a.unitName || a.def?.name || ''}</td>
             <td>${a.kills}</td>
             <td>${a.deaths}</td>
             <td>${a.captures}</td>
@@ -1168,8 +1288,11 @@ export class HUD {
 
       ctx.restore();
 
-      // Subtle 3D target bracket on enemy active Base AA Turret when within strafing range
-      if (b.turretAlive && b.owner !== TEAM.NEUTRAL && b.owner !== player.team && dist < 380) {
+      // Subtle 3D target bracket on enemy active Base AA Turret only when in firing range (and unit can shoot it)
+      const canShootTurret =
+        !player.isShip || (player.type !== 'sub' && !(player.type === 'destroyer' && player.playerSeat === 'gunner'));
+      const turretDist = Math.min(380, this._getFiringRange(player));
+      if (canShootTurret && b.turretAlive && b.owner !== TEAM.NEUTRAL && b.owner !== player.team && dist <= turretDist) {
         const tp = this._projectToScreen(b.turretWorldPos, camera);
         if (tp.inFront && tp.x > 16 && tp.x < this.width - 16 && tp.y > 50 && tp.y < this.height - 16) {
           ctx.save();
@@ -1192,7 +1315,8 @@ export class HUD {
       }
     }
 
-    // 3D markers for all 6 Aircraft Carriers (Home & Capturable Fleet Carriers!)
+    // 3D markers for Aircraft Carriers (only relevant when flying a plane)
+    if (player.isShip) return;
     const lowHp = player.hp < player.maxHp * 0.65;
     for (const c of world.carriers || []) {
       const isFriendly = c.owner === player.team;
@@ -1240,26 +1364,108 @@ export class HUD {
     }
   }
 
+  _getFiringRange(player) {
+    if (player.isShip) {
+      if (player.type === 'destroyer') {
+        return player.playerSeat === 'gunner' ? player.def.aa.range : player.def.main.range;
+      }
+      if (player.type === 'boat') return player.def.main.range;
+      if (player.type === 'sub') return player.def.torpedo.range;
+      return 500;
+    }
+    return player.def?.primary?.range || 480;
+  }
+
   _drawAircraftMarkers(ctx, aircraftList, player, lockedTarget, camera) {
+    const fireRange = this._getFiringRange(player);
+    const playerIsShip = !!player.isShip;
+    const playerIsAAGunner = playerIsShip && player.type === 'destroyer' && player.playerSeat === 'gunner';
+    const playerIsSurfaceGunner = playerIsShip && !playerIsAAGunner;
+
     for (const a of aircraftList) {
       if (!a.alive || a === player) continue;
-      const dist = player.position.distanceTo(a.position);
-      if (dist > 780) continue;
+      const isEnemy = a.team !== player.team;
+      const isShip = !!a.isShip;
 
-      const p = this._projectToScreen(a.position, camera);
+      // Enemy submarines are completely invisible unless revealed (attacking or sonar/radar)
+      if (isEnemy && (a.stealthTimer > 0 || (isShip && a.type === 'sub' && a.revealTimer <= 0))) {
+        continue;
+      }
+
+      // Only show indicators for targets you can actually shoot from your current unit
+      if (isEnemy) {
+        if (playerIsAAGunner && isShip) continue;
+        if (playerIsSurfaceGunner && !isShip) continue;
+        if (playerIsShip && player.type === 'sub' && isShip && a.submerged && a.depth > 0.72) continue;
+      }
+
+      const dist = player.position.distanceTo(a.position);
+      const maxRange = isEnemy ? fireRange : isShip ? 360 : 320;
+      if (dist > maxRange) continue;
+
+      const worldPos = a.position.clone();
+      if (isShip) worldPos.y += a.type === 'destroyer' ? 12 : a.type === 'boat' ? 9 : 6;
+      const p = this._projectToScreen(worldPos, camera);
       if (!p.inFront) continue;
       if (p.x < -20 || p.x > this.width + 20 || p.y < -20 || p.y > this.height + 20) continue;
 
-      const isEnemy = a.team !== player.team;
-      if (isEnemy && a.stealthTimer > 0) continue; // Optical cloak hides Espectro!
       const isLocked = a === lockedTarget;
 
       ctx.save();
       ctx.translate(p.x, p.y);
 
+      if (isShip) {
+        if (isEnemy) {
+          const isDestr = a.type === 'destroyer';
+          const isSub = a.type === 'sub';
+          const col = isLocked ? '#ff3b1f' : '#e03131';
+
+          ctx.strokeStyle = 'rgba(12, 22, 34, 0.55)';
+          ctx.lineWidth = 3;
+          this._traceShipIcon(ctx, a.type, isLocked ? 1.1 : 0.85);
+          ctx.stroke();
+
+          ctx.fillStyle = 'rgba(224, 49, 49, 0.22)';
+          ctx.fill();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = isLocked ? 2 : 1.5;
+          ctx.stroke();
+
+          // Compact HP bar only when locked, damaged, or close
+          if (isLocked || a.hp < a.maxHp || dist < fireRange * 0.75) {
+            const bw = isDestr ? 32 : 24;
+            const pct = Math.max(0, a.hp / a.maxHp);
+            ctx.fillStyle = 'rgba(12, 22, 34, 0.48)';
+            ctx.fillRect(-bw / 2, -12, bw, 3);
+            ctx.fillStyle = '#e03131';
+            ctx.fillRect(-bw / 2, -12, bw * pct, 3);
+          }
+
+          // Text label only when locked (or revealed enemy sub so you know it's a sub)
+          if (isLocked || isSub) {
+            ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+            ctx.shadowColor = 'rgba(10, 20, 30, 0.85)';
+            ctx.shadowBlur = 4;
+            const tag = isDestr ? 'DESTRUCTOR' : a.type === 'boat' ? 'BARCO' : 'SUBMARINO';
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(`${tag} ${Math.round(dist)}m`, 0, 8);
+          }
+        } else {
+          // Minimal unobtrusive ally ship mark (no text clutter)
+          ctx.strokeStyle = 'rgba(37, 99, 166, 0.55)';
+          ctx.lineWidth = 1.3;
+          this._traceShipIcon(ctx, a.type, 0.65);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+        continue;
+      }
+
       if (isEnemy) {
-        const size = isLocked ? 9 : 6;
-        const isMarked = a.markedTimer > 0;
+        const size = isLocked ? 8.5 : 6;
         const isEmp = a.empTimer > 0;
         const isShielded = a.shieldTimer > 0;
 
@@ -1279,49 +1485,28 @@ export class HUD {
         ctx.closePath();
         ctx.stroke();
 
-        // Outer cyan target-mark diamond (+20% incoming damage from Tactical Pulse!)
-        if (isMarked) {
-          const ms = size + 4;
-          ctx.strokeStyle = '#38d9a9';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(0, -ms);
-          ctx.lineTo(ms, 0);
-          ctx.lineTo(0, ms);
-          ctx.lineTo(-ms, 0);
-          ctx.closePath();
-          ctx.stroke();
-        }
-
-        // Thin HP bar when close, damaged, marked, or locked
-        if (isLocked || isMarked || isEmp || dist < 340 || a.hp < a.maxHp) {
-          const bw = 26;
+        // Thin HP bar when locked, close, or damaged
+        if (isLocked || dist < 300 || a.hp < a.maxHp) {
+          const bw = 24;
           const pct = Math.max(0, a.hp / a.maxHp);
           ctx.fillStyle = 'rgba(20, 32, 43, 0.35)';
-          ctx.fillRect(-bw / 2, -size - 8, bw, 3);
+          ctx.fillRect(-bw / 2, -size - 7, bw, 3);
           ctx.fillStyle = isShielded ? '#ffd43b' : '#c93b32';
-          ctx.fillRect(-bw / 2, -size - 8, bw * pct, 3);
+          ctx.fillRect(-bw / 2, -size - 7, bw * pct, 3);
         }
 
-        if (isLocked || isMarked || isEmp) {
-          ctx.font = '700 10px ui-monospace, Consolas, monospace';
+        if (isLocked) {
+          ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
           ctx.textAlign = 'center';
-          if (isEmp) {
-            ctx.fillStyle = '#66e3ff';
-            ctx.fillText('PEM', 0, -size - 12);
-          } else if (isMarked) {
-            ctx.fillStyle = '#38d9a9';
-            ctx.fillText('+20%', 0, -size - 12);
-          }
-          if (isLocked) {
-            ctx.fillStyle = '#14202b';
-            ctx.fillText(`${a.def.name.toUpperCase()} ${Math.round(dist)}m`, 0, size + 13);
-          }
+          ctx.shadowColor = 'rgba(10, 20, 30, 0.75)';
+          ctx.shadowBlur = 4;
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(`${a.def.name.toUpperCase()} ${Math.round(dist)}m`, 0, size + 12);
         }
-      } else if (dist < 460) {
+      } else {
         // Subtle minimalist ally chevron so sky never looks cluttered
-        ctx.strokeStyle = 'rgba(37, 99, 166, 0.65)';
-        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = 'rgba(37, 99, 166, 0.55)';
+        ctx.lineWidth = 1.3;
         ctx.beginPath();
         ctx.moveTo(-4, 2);
         ctx.lineTo(0, -3);
@@ -1333,14 +1518,55 @@ export class HUD {
     }
   }
 
+  _traceShipIcon(ctx, type, s = 1) {
+    ctx.beginPath();
+    if (type === 'destroyer') {
+      // Wide armored warship hull + bridge silhouette
+      ctx.moveTo(-11 * s, 2 * s);
+      ctx.lineTo(-8 * s, 6 * s);
+      ctx.lineTo(8 * s, 6 * s);
+      ctx.lineTo(11 * s, 2 * s);
+      ctx.lineTo(5 * s, 2 * s);
+      ctx.lineTo(4 * s, -4 * s);
+      ctx.lineTo(-4 * s, -4 * s);
+      ctx.lineTo(-5 * s, 2 * s);
+      ctx.closePath();
+    } else if (type === 'boat') {
+      // Compact patrol boat hull silhouette
+      ctx.moveTo(-8 * s, 1 * s);
+      ctx.lineTo(-5 * s, 5 * s);
+      ctx.lineTo(5 * s, 5 * s);
+      ctx.lineTo(8 * s, 1 * s);
+      ctx.lineTo(2 * s, -3 * s);
+      ctx.lineTo(-2 * s, -3 * s);
+      ctx.closePath();
+    } else {
+      // Submarine hull + conning tower
+      ctx.moveTo(-9 * s, 2 * s);
+      ctx.lineTo(-6 * s, 5 * s);
+      ctx.lineTo(6 * s, 5 * s);
+      ctx.lineTo(9 * s, 2 * s);
+      ctx.lineTo(3 * s, 0);
+      ctx.lineTo(2 * s, -5 * s);
+      ctx.lineTo(-2 * s, -5 * s);
+      ctx.lineTo(-3 * s, 0);
+      ctx.closePath();
+    }
+  }
+
   _drawReticleAndAim(ctx, player, lockedTarget, leadAssistActive, mousePos, camera) {
     // 1. Ballistic lead pip on locked enemy (highlights crisply when your crosshair is lined up!)
     if (lockedTarget && lockedTarget.alive) {
+      const projSpeed =
+        player.isShip && player.type === 'destroyer' && player.playerSeat === 'gunner'
+          ? player.def.aa.speed
+          : player.def.primary.speed;
       const dist = player.position.distanceTo(lockedTarget.position);
-      const tHit = dist / player.def.primary.speed;
+      const tHit = dist / projSpeed;
       const leadWorld = lockedTarget.position
         .clone()
         .addScaledVector(lockedTarget.velocity, tHit);
+      if (lockedTarget.isShip) leadWorld.y = Math.max(1.8, leadWorld.y + 1.8);
       const leadScreen = this._projectToScreen(leadWorld, camera);
       const enemyScreen = this._projectToScreen(lockedTarget.position, camera);
 
@@ -1531,7 +1757,7 @@ export class HUD {
     ctx.restore();
   }
 
-  _drawRadar(ctx, world, aircraftList, player) {
+  _drawRadar(ctx, world, aircraftList, player, torpedoes = null) {
     const size = 164;
     const rx = 16 + size * 0.5;
     const ry = this.height - 16 - size * 0.5;
@@ -1644,20 +1870,69 @@ export class HUD {
       ctx.fillText(b.id, bx, by + 0.5);
     }
 
-    // Draw all 19 other planes (stealthed enemies are hidden from radar!)
+    // Draw planes & naval forces with distinct icons (unrevealed enemy submarines stay hidden!)
+    const pulseSec = performance.now() * 0.001;
     for (const a of aircraftList) {
       if (!a.alive || a === player) continue;
-      if (a.team !== player.team && a.stealthTimer > 0) continue;
+      if (a.team !== player.team && (a.stealthTimer > 0 || (a.isShip && a.type === 'sub' && a.revealTimer <= 0))) {
+        continue;
+      }
       const pt = toRadar(a.position.x, a.position.z);
       if (Math.abs(pt.x) > r - 3 || Math.abs(pt.y) > r - 3) continue;
 
-      ctx.fillStyle = a.team === TEAM.BLUE ? '#74c0fc' : '#ff6b6b';
-      if (a.team === TEAM.RED) {
-        ctx.fillRect(pt.x - 2.5, pt.y - 2.5, 5, 5);
+      if (a.isShip) {
+        const col = a.team === TEAM.BLUE ? '#74c0fc' : '#ff6b6b';
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        if (a.type === 'destroyer') {
+          ctx.fillStyle = col;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1;
+          ctx.fillRect(-4.5, -2.5, 9, 5);
+          ctx.strokeRect(-4.5, -2.5, 9, 5);
+        } else if (a.type === 'boat') {
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.moveTo(0, -4);
+          ctx.lineTo(4, 0);
+          ctx.lineTo(0, 4);
+          ctx.lineTo(-4, 0);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          // Submarine: pulsing ring + core dot in team color
+          const pr = 4.5 + Math.sin(pulseSec * 7) * 1.4;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(0, 0, pr, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       } else {
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 2.5, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillStyle = a.team === TEAM.BLUE ? '#74c0fc' : '#ff6b6b';
+        if (a.team === TEAM.RED) {
+          ctx.fillRect(pt.x - 2.2, pt.y - 2.2, 4.4, 4.4);
+        } else {
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Draw active enemy torpedoes nearby on naval radar
+    if (torpedoes) {
+      for (const t of torpedoes) {
+        if (!t.active || t.team === player.team) continue;
+        const pt = toRadar(t.pos.x, t.pos.z);
+        if (Math.abs(pt.x) > r - 3 || Math.abs(pt.y) > r - 3) continue;
+        ctx.fillStyle = '#ffd43b';
+        ctx.fillRect(pt.x - 1.5, pt.y - 1.5, 3, 3);
       }
     }
 

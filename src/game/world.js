@@ -1013,27 +1013,33 @@ class CaptureBase {
       this.owner = TEAM.BLUE;
       this.activateTurret(TEAM.BLUE);
       const credited = new Set();
+      let playerCredited = false;
       for (const p of activeBluePlanes) {
-        p.captures += 1;
+        if (p.isPlayer) playerCredited = true;
+        else p.captures += 1;
         credited.add(p.id);
       }
       if (creditAircraft && creditAircraft.team === TEAM.BLUE && !credited.has(creditAircraft.id)) {
-        creditAircraft.captures += 1;
+        if (creditAircraft.isPlayer) playerCredited = true;
+        else creditAircraft.captures += 1;
       }
-      onBaseEvent?.(this, 'captured', TEAM.BLUE, prevOwner);
+      onBaseEvent?.(this, 'captured', TEAM.BLUE, prevOwner, { playerCredited });
       return 'captured';
     } else if (this.progress <= -1 && this.owner !== TEAM.RED) {
       this.owner = TEAM.RED;
       this.activateTurret(TEAM.RED);
       const credited = new Set();
+      let playerCredited = false;
       for (const p of activeRedPlanes) {
-        p.captures += 1;
+        if (p.isPlayer) playerCredited = true;
+        else p.captures += 1;
         credited.add(p.id);
       }
       if (creditAircraft && creditAircraft.team === TEAM.RED && !credited.has(creditAircraft.id)) {
-        creditAircraft.captures += 1;
+        if (creditAircraft.isPlayer) playerCredited = true;
+        else creditAircraft.captures += 1;
       }
-      onBaseEvent?.(this, 'captured', TEAM.RED, prevOwner);
+      onBaseEvent?.(this, 'captured', TEAM.RED, prevOwner, { playerCredited });
       return 'captured';
     } else if (this.owner === TEAM.BLUE && this.progress <= 0) {
       this.owner = TEAM.NEUTRAL;
@@ -1090,7 +1096,7 @@ class CaptureBase {
     return applied;
   }
 
-  update(dt, aircraftList, onBaseEvent, weapons = null, effects = null) {
+  update(dt, aircraftList, onBaseEvent, weapons = null, effects = null, shipList = null) {
     let blueW = 0;
     let redW = 0;
     const bluePlanes = [];
@@ -1166,6 +1172,34 @@ class CaptureBase {
               WORLD.BASE_FLYBY_BONUS * (0.85 + Math.min(a.def.captureWeight, 2.2) * 0.15);
             this.applyCaptureImpulse(a.team, bonus, a, 'flyby', onBaseEvent, effects);
           }
+        }
+      }
+    }
+
+    // Boats (patrulleros) capture bases too; destroyers and submarines do NOT capture bases
+    if (shipList) {
+      const boatCapR = this.radius + 10;
+      const boatCapRSq = boatCapR * boatCapR;
+      for (const s of shipList) {
+        if (!s.alive || s.type !== 'boat' || !s.def.captureWeight) {
+          this.presenceTimers.delete(s.id);
+          continue;
+        }
+        const dx = s.position.x - this.position.x;
+        const dz = s.position.z - this.position.z;
+        const inside = dx * dx + dz * dz <= boatCapRSq;
+        if (inside) {
+          this.insideSet.add(s.id);
+          this.presenceTimers.set(s.id, 1.5);
+          if (s.team === TEAM.BLUE) {
+            blueW += s.def.captureWeight;
+            bluePlanes.push(s);
+          } else if (s.team === TEAM.RED) {
+            redW += s.def.captureWeight;
+            redPlanes.push(s);
+          }
+        } else {
+          this.presenceTimers.delete(s.id);
         }
       }
     }
@@ -2443,7 +2477,8 @@ export class World {
     cameraPos = null,
     weapons = null,
     effects = null,
-    onCarrierEvent = null
+    onCarrierEvent = null,
+    shipList = null
   ) {
     this.waterTime += dt;
 
@@ -2523,7 +2558,7 @@ export class World {
     }
 
     for (const baseObj of this.bases) {
-      baseObj.update(dt, aircraftList, onCaptureEvent, weapons, effects);
+      baseObj.update(dt, aircraftList, onCaptureEvent, weapons, effects, shipList);
     }
 
     for (const carrier of this.carriers) {

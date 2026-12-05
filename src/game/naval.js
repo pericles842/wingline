@@ -17,73 +17,79 @@ export const SHIP_TYPES = {
     length: 46,
     beam: 9,
     hitRadius: 5.6,
-    maxSpeed: 25,
-    accel: 4.2,
-    turnRate: 0.3,
+    maxSpeed: 36,
+    accel: 10,
+    turnRate: 0.62,
+    boostMult: 1.32,
+    captureWeight: 0,
     respawn: 32,
     tickets: 8,
-    camDist: 66,
-    camHeight: 24,
-    primary: { speed: 300 },
+    camDist: 62,
+    camHeight: 22,
+    primary: { speed: 360 },
     main: {
-      speed: 300,
-      damage: 40,
+      speed: 360,
+      damage: 42,
       splashRadius: 11,
       turretDamageMult: 1.6,
-      range: 600,
-      spread: 0.006,
-      boltSize: [0.85, 0.85, 3.6],
-      reload: 1.9
+      range: 640,
+      spread: 0.005,
+      boltSize: [0.85, 0.85, 3.8],
+      reload: 1.3
     },
-    aa: { speed: 560, damage: 5.5, range: 380, spread: 0.024, boltSize: [0.36, 0.36, 4.6], rate: 10 },
-    depth: { reload: 5.5, damage: 150, radius: 30 }
+    aa: { speed: 620, damage: 6.0, range: 430, spread: 0.02, boltSize: [0.36, 0.36, 4.8], rate: 11 },
+    depth: { reload: 3.5, damage: 160, radius: 42 }
   },
   boat: {
     id: 'boat',
     name: 'Barco',
-    role: 'Patrullero',
-    hp: 190,
+    role: 'Patrullero · Captura',
+    hp: 195,
     length: 25,
     beam: 6,
     hitRadius: 3.9,
-    maxSpeed: 31,
-    accel: 6.5,
-    turnRate: 0.52,
+    maxSpeed: 48,
+    accel: 18,
+    turnRate: 1.15,
+    boostMult: 1.4,
+    captureWeight: 1.5,
     respawn: 18,
     tickets: 3,
-    camDist: 44,
-    camHeight: 17,
-    primary: { speed: 330 },
+    camDist: 40,
+    camHeight: 15,
+    primary: { speed: 380 },
     main: {
-      speed: 330,
-      damage: 24,
+      speed: 380,
+      damage: 26,
       splashRadius: 6,
       turretDamageMult: 1.3,
-      range: 460,
-      spread: 0.01,
-      boltSize: [0.6, 0.6, 3.0],
-      reload: 0.85
+      range: 500,
+      spread: 0.008,
+      boltSize: [0.6, 0.6, 3.2],
+      reload: 0.55
     }
   },
   sub: {
     id: 'sub',
     name: 'Submarino',
-    role: 'Cazador silencioso',
-    hp: 160,
+    role: 'Cazador invisible',
+    hp: 165,
     length: 31,
     beam: 5,
     hitRadius: 3.4,
-    maxSpeed: 21,
-    accel: 3.6,
-    turnRate: 0.4,
+    maxSpeed: 34,
+    accel: 11,
+    turnRate: 0.9,
+    boostMult: 1.0,
+    captureWeight: 0,
     respawn: 24,
     tickets: 4,
-    camDist: 40,
+    camDist: 38,
     camHeight: 13,
-    primary: { speed: 64 },
-    torpedo: { speed: 64, damage: 135, range: 660, reload: 6 },
-    oxygenDrain: 1 / 34, // seconds of dive = 34
-    oxygenRefill: 1 / 9
+    primary: { speed: 105 },
+    torpedo: { speed: 105, damage: 135, range: 740, reload: 2.8, turnRate: 0.55 },
+    oxygenDrain: 1 / 50, // seconds of dive = 50
+    oxygenRefill: 1 / 5.5
   }
 };
 
@@ -331,15 +337,20 @@ export class Ship {
     this.lastAttacker = null;
     this.lastHitTime = -99;
 
-    // Submarine state
-    this.stealthTimer = 0;
+    // Submarine & boost state
+    this.stealthTimer = type === 'sub' ? 1 : 0;
     this.submerged = false;
     this.depth = 0; // 0 = surfaced, 1 = periscope depth
     this.wantDive = false;
     this.oxygen = 1;
     this.revealTimer = 0;
+    this.revealReason = ''; // '' | 'attack' | 'radar' | 'sonar'
+    this.radarPingCooldown = 0;
+    this.torpAimYaw = 0;
+    this.boostEnergy = 1;
+    this.boosting = false;
 
-    this.controls = { throttle: 0, rudder: 0, firePrimary: false, fireSecondary: false };
+    this.controls = { throttle: 0, rudder: 0, boost: false, firePrimary: false, fireSecondary: false };
     this.aimPoint = new THREE.Vector3();
     this.aaAimPoint = new THREE.Vector3();
     this.torpReload = 0;
@@ -465,8 +476,13 @@ export class Ship {
     this.depth = 0;
     this.wantDive = false;
     this.oxygen = 1;
-    this.stealthTimer = 0;
-    this.torpReload = 1.5;
+    this.revealTimer = 0;
+    this.revealReason = '';
+    this.radarPingCooldown = 0;
+    this.stealthTimer = this.type === 'sub' ? 1 : 0;
+    this.boostEnergy = 1;
+    this.boosting = false;
+    this.torpReload = 1.0;
     this.depthReload = 0;
     this.ai.retarget = 0;
     this.ai.shipTarget = null;
@@ -477,10 +493,15 @@ export class Ship {
       t.yaw = t.rest;
       t.pitch = 0;
     }
-    this.root.visible = true;
+    this.root.visible = !(this.type === 'sub' && this.team === TEAM.RED);
     this.root.rotation.set(0, this.yaw, 0);
     this._syncBasis();
     this._syncVisual(0, 0);
+  }
+
+  isHiddenFrom(viewerTeam) {
+    if (this.type !== 'sub' || this.team === viewerTeam) return false;
+    return this.revealTimer <= 0;
   }
 
   _syncBasis() {
@@ -525,6 +546,8 @@ export class Ship {
       this.sinkTimer = 7;
       this.submerged = false;
       this.stealthTimer = 0;
+      this.revealTimer = 0;
+      this.root.visible = true;
       return true;
     }
     return false;
@@ -548,7 +571,7 @@ export class Ship {
     return out;
   }
 
-  _aimTurret(t, target, dt, rate) {
+  _aimTurret(t, target, dt, rate, tol = 0.1) {
     const tp = this.turretWorldPos(t, _v1);
     const dx = target.x - tp.x;
     const dy = target.y - tp.y;
@@ -563,7 +586,7 @@ export class Ship {
     t.yaw = wrapAngle(t.yaw + clamp(yErr, -step, step));
     const pErr = desiredPitch - t.pitch;
     t.pitch += clamp(pErr, -step, step);
-    return Math.abs(yErr) < 0.1 && Math.abs(pErr) < 0.1;
+    return Math.abs(yErr) < tol && Math.abs(pErr) < tol;
   }
 
   _muzzle(t, outPos, outDir) {
@@ -641,6 +664,8 @@ export class NavalForces {
     for (const s of this.ships) {
       s.kills = 0;
       s.deaths = 0;
+      s.captures = 0;
+      s.turretsDestroyed = 0;
       s.isPlayer = false;
       s.playerSeat = null;
       s.spawn(world, 0);
@@ -706,7 +731,7 @@ export class NavalForces {
 
       // Weapons
       if (s.type === 'sub') {
-        this._subWeapons(s, dt, world);
+        this._subWeapons(s, dt, world, sound);
       } else {
         this._mainGuns(s, dt, world, aircraft, sound);
         if (s.def.aa) this._aaGuns(s, dt, aircraft, sound);
@@ -714,7 +739,7 @@ export class NavalForces {
       }
 
       this._wake(s, dt);
-      if (s.hp < s.maxHp * 0.45) {
+      if (s.hp < s.maxHp * 0.45 && !(s.type === 'sub' && s.team === TEAM.RED && s.revealTimer <= 0)) {
         s.smokeTimer += dt;
         if (s.smokeTimer > 0.16) {
           s.smokeTimer = 0;
@@ -726,15 +751,45 @@ export class NavalForces {
       s._syncVisual(dt, this.time);
     }
 
-    // Sonar: destroyers reveal enemy submarines close by
+    // Submarine stealth & detection:
+    // Enemy submarines are invisible unless they attack, are detected by Enjambre radar/sonar, or by Destroyer sonar.
     for (const sub of this.ships) {
       if (!sub.alive || sub.type !== 'sub') continue;
-      sub.revealTimer = Math.max(0, sub.revealTimer - dt);
+      sub.radarPingCooldown = Math.max(0, sub.radarPingCooldown - dt);
+      // Diving after an attack lets the submarine vanish faster (radar/sonar lock still holds its full duration)
+      const decayMult = sub.submerged && sub.revealReason === 'attack' ? 1.85 : 1.0;
+      sub.revealTimer = Math.max(0, sub.revealTimer - dt * decayMult);
+      if (sub.revealTimer <= 0) sub.revealReason = '';
+
+      // 1. Destroyer close-range hydrophone / sonar (190m)
       for (const d of this.ships) {
         if (!d.alive || d.type !== 'destroyer' || d.team === sub.team) continue;
-        if (d.position.distanceToSquared(sub.position) < 190 * 190) sub.revealTimer = 1.5;
+        if (d.position.distanceToSquared(sub.position) < 190 * 190) {
+          sub.revealTimer = Math.max(sub.revealTimer, 2.0);
+          sub.revealReason = 'sonar';
+        }
       }
-      sub.stealthTimer = sub.submerged && sub.revealTimer <= 0 ? 1 : 0;
+
+      // 2. Enjambre dorsal radar passive sweep (280m): detects enemy subs for 8s
+      for (const a of aircraft) {
+        if (!a.alive || a.classId !== 'enjambre' || a.team === sub.team) continue;
+        const dx = a.position.x - sub.position.x;
+        const dz = a.position.z - sub.position.z;
+        if (dx * dx + dz * dz < 280 * 280) {
+          const freshlyDetected = sub.revealTimer <= 0.5 && sub.radarPingCooldown <= 0;
+          sub.revealTimer = Math.max(sub.revealTimer, 8.0);
+          if (sub.revealReason !== 'sonar') sub.revealReason = 'radar';
+          if (freshlyDetected) {
+            sub.radarPingCooldown = 9.0;
+            ctx.onSubDetected?.(a, sub, 8);
+          }
+        }
+      }
+
+      // Invisible to the enemy unless actively revealed
+      sub.stealthTimer = sub.revealTimer <= 0 ? 1 : 0;
+      // Visually hide enemy (RED) submarines in 3D when unrevealed; player always sees own/allied (BLUE) subs
+      sub.root.visible = sub.team === TEAM.BLUE || sub.revealTimer > 0;
     }
 
     this._separate(dt);
@@ -747,12 +802,23 @@ export class NavalForces {
   _move(s, dt, world) {
     const d = s.def;
     const c = s.controls;
-    let target = c.throttle >= 0 ? c.throttle * d.maxSpeed : c.throttle * d.maxSpeed * 0.4;
-    if (s.type === 'sub' && s.submerged) target *= 0.86;
-    const dv = target - s.speed;
-    s.speed += clamp(dv, -d.accel * 1.5 * dt, d.accel * dt);
+    // Turbo boost for surface ships (boats & destroyers) on Shift
+    const canBoost = s.type !== 'sub' && d.boostMult > 1 && c.boost && c.throttle > 0.1 && s.boostEnergy > 0.04;
+    s.boosting = canBoost;
+    if (canBoost) {
+      s.boostEnergy = Math.max(0, s.boostEnergy - dt / 3.5);
+    } else if (s.type !== 'sub') {
+      s.boostEnergy = Math.min(1, s.boostEnergy + dt / 5.0);
+    }
 
-    const speedFactor = 0.25 + 0.75 * Math.min(1, Math.abs(s.speed) / (d.maxSpeed * 0.5));
+    let top = d.maxSpeed * (canBoost ? d.boostMult : 1);
+    let target = c.throttle >= 0 ? c.throttle * top : c.throttle * d.maxSpeed * 0.55;
+    if (s.type === 'sub' && s.submerged) target *= 0.92;
+    const dv = target - s.speed;
+    const acc = d.accel * (canBoost ? 1.55 : 1);
+    s.speed += clamp(dv, -acc * 1.8 * dt, acc * dt);
+
+    const speedFactor = 0.45 + 0.55 * Math.min(1, Math.abs(s.speed) / (d.maxSpeed * 0.4));
     s.yaw = wrapAngle(s.yaw + c.rudder * d.turnRate * speedFactor * (s.speed >= -0.5 ? 1 : -1) * dt);
     s._syncBasis();
 
@@ -787,7 +853,7 @@ export class NavalForces {
     const d = s.def;
     if (s.oxygen <= 0.02) s.wantDive = false;
     const target = s.wantDive ? 1 : 0;
-    s.depth += clamp(target - s.depth, -dt / 2.4, dt / 2.4);
+    s.depth += clamp(target - s.depth, -dt / 1.1, dt / 1.1);
     s.submerged = s.depth > 0.55;
     if (s.depth > 0.05) s.oxygen = Math.max(0, s.oxygen - d.oxygenDrain * dt);
     else s.oxygen = Math.min(1, s.oxygen + d.oxygenRefill * dt);
@@ -830,7 +896,9 @@ export class NavalForces {
     let bestD = maxRange * maxRange;
     for (const o of this.ships) {
       if (!o.alive || o.team === s.team) continue;
-      if (surfaceOnly && o.submerged) continue;
+      // Nobody can see or target an unrevealed enemy submarine
+      if (o.type === 'sub' && o.revealTimer <= 0) continue;
+      if (surfaceOnly && o.submerged && o.depth > 0.72) continue;
       const dSq = s.position.distanceToSquared(o.position);
       if (dSq < bestD) {
         bestD = dSq;
@@ -922,6 +990,37 @@ export class NavalForces {
       }
     }
 
+    // Boats prioritize entering and capturing neutral/enemy/contested bases!
+    if (s.type === 'boat') {
+      let capBase = null;
+      let capScore = -Infinity;
+      for (let i = 0; i < world.bases.length; i++) {
+        const b = world.bases[i];
+        if (b.owner === s.team && !b.contested) continue;
+        const d = Math.hypot(b.position.x - s.position.x, b.position.z - s.position.z);
+        let sc = -d * 0.002 + (b.contested ? 1.0 : 0.6);
+        if (i === s.index % world.bases.length) sc += 0.45;
+        if (sc > capScore) {
+          capScore = sc;
+          capBase = b;
+        }
+      }
+      if (capBase) {
+        ai.orbitAngle += 0.45 * ai.orbitSign;
+        const capRing = Math.max(76, (capBase.radius || 115) - 22);
+        for (let i = 0; i < 12; i++) {
+          const a = ai.orbitAngle + i * 0.52 * ai.orbitSign;
+          const x = capBase.position.x + Math.cos(a) * capRing;
+          const z = capBase.position.z + Math.sin(a) * capRing;
+          if (this._isWater(world, x, z, s.def.beam + 6)) {
+            ai.waypoint.set(x, 0, z);
+            ai.orbitAngle = a;
+            return;
+          }
+        }
+      }
+    }
+
     if (target) {
       const standoff = s.type === 'sub' ? 210 : s.type === 'destroyer' ? 300 : 230;
       ai.orbitAngle += 0.35 * ai.orbitSign;
@@ -955,7 +1054,10 @@ export class NavalForces {
       }
     }
     ai.orbitAngle += 0.4 * ai.orbitSign;
-    const ring = (bestBase.radius || 120) + (s.type === 'destroyer' ? 70 : 40);
+    const ring =
+      s.type === 'boat'
+        ? Math.max(76, (bestBase.radius || 115) - 22)
+        : (bestBase.radius || 120) + (s.type === 'destroyer' ? 65 : 40);
     for (let i = 0; i < 12; i++) {
       const a = ai.orbitAngle + i * 0.5 * ai.orbitSign;
       const x = bestBase.position.x + Math.cos(a) * ring;
@@ -998,14 +1100,17 @@ export class NavalForces {
       wantFire = s.controls.firePrimary;
     }
 
+    const byAI = s.isMainByAI();
     for (const t of s.turrets) {
       if (t.kind === 'aa') continue;
-      const aligned = s._aimTurret(t, aim, dt, t.kind === 'main' ? 1.1 : 1.8);
+      const rate = byAI ? (t.kind === 'main' ? 1.3 : 2.0) : (t.kind === 'main' ? 2.8 : 3.8);
+      const tol = byAI ? 0.1 : 0.24;
+      const aligned = s._aimTurret(t, aim, dt, rate, tol);
       if (!wantFire || t.reload > 0 || !aligned) continue;
       s._muzzle(t, _muzzle, _dir);
       this.weapons.spawnBullet(s, _muzzle, _dir, spec);
       this.effects.spawnMuzzleFlash(_muzzle, s.velocity, 'artillado');
-      t.reload = spec.reload * (0.92 + Math.random() * 0.16);
+      t.reload = spec.reload * (byAI ? 0.92 + Math.random() * 0.16 : 1.0);
       t.recoil = 1;
       if (s.isPlayer && sound) sound.playShot('artillado');
     }
@@ -1044,7 +1149,7 @@ export class NavalForces {
 
     for (const t of s.turrets) {
       if (t.kind !== 'aa') continue;
-      const aligned = s._aimTurret(t, aim, dt, 2.6);
+      const aligned = s._aimTurret(t, aim, dt, byAI ? 2.8 : 5.5, byAI ? 0.12 : 0.3);
       if (!wantFire || s.aaCooldown > 0) continue;
       if (byAI && !aligned) continue;
       s._muzzle(t, _muzzle, _dir);
@@ -1062,10 +1167,10 @@ export class NavalForces {
     let drop = false;
     if (s.isDrivenByAI()) {
       for (const o of this.ships) {
-        if (!o.alive || o.type !== 'sub' || o.team === s.team) continue;
+        if (!o.alive || o.type !== 'sub' || o.team === s.team || o.revealTimer <= 0) continue;
         const sternX = s.position.x - s.forward.x * 20;
         const sternZ = s.position.z - s.forward.z * 20;
-        if ((o.position.x - sternX) ** 2 + (o.position.z - sternZ) ** 2 < 55 * 55) drop = true;
+        if ((o.position.x - sternX) ** 2 + (o.position.z - sternZ) ** 2 < 58 * 58) drop = true;
       }
     } else {
       drop = s.controls.fireSecondary;
@@ -1086,7 +1191,7 @@ export class NavalForces {
     if (s.isPlayer && sound) sound.playSecondary('rockets');
   }
 
-  _subWeapons(s, dt, world) {
+  _subWeapons(s, dt, world, sound) {
     const spec = s.def.torpedo;
     let fire = false;
     let aimYaw = s.yaw;
@@ -1095,42 +1200,47 @@ export class NavalForces {
       const dx = s.aimPoint.x - s.position.x;
       const dz = s.aimPoint.z - s.position.z;
       const wanted = Math.atan2(-dx, -dz);
-      aimYaw = s.yaw + clamp(wrapAngle(wanted - s.yaw), -0.6, 0.6);
+      aimYaw = s.yaw + clamp(wrapAngle(wanted - s.yaw), -1.05, 1.05);
+      s.torpAimYaw = aimYaw;
     } else {
-      const tgt = this._nearestEnemyShip(s, spec.range * 0.8, true);
+      const tgt = this._nearestEnemyShip(s, spec.range * 0.85, true);
       if (tgt) {
         const dist = s.position.distanceTo(tgt.position);
         _lead.copy(tgt.position).addScaledVector(tgt.velocity, dist / spec.speed);
         const wanted = Math.atan2(-(_lead.x - s.position.x), -(_lead.z - s.position.z));
         const err = wrapAngle(wanted - s.yaw);
-        if (Math.abs(err) < 0.6) {
+        if (Math.abs(err) < 0.85) {
           aimYaw = wanted;
           fire = true;
         }
       }
-      // AI subs dive when threatened and surface to breathe when it is quiet
+      // AI subs dive to disappear after attacking or when threatened, and surface when safe
       const threat =
         this._nearestEnemyShip(s, 650, true) || this._nearestEnemyPlane(s, this._aircraftRef || [], 420);
       if (s.oxygen < 0.12) s.wantDive = false;
-      else if (threat && s.oxygen > 0.3) s.wantDive = true;
-      else if (!threat && s.oxygen < 0.9) s.wantDive = false;
+      else if ((s.revealTimer > 0 && s.revealReason === 'attack') || (threat && s.oxygen > 0.28)) s.wantDive = true;
+      else if (!threat && s.oxygen < 0.85) s.wantDive = false;
     }
     if (!fire || s.torpReload > 0) return;
     const t = this.torpedoes.find((x) => !x.active);
     if (!t) return;
     s.torpReload = spec.reload;
+    // Attacking reveals the submarine temporarily (can disappear again by diving!)
+    s.revealTimer = Math.max(s.revealTimer, 6.0);
+    if (s.revealReason !== 'sonar' && s.revealReason !== 'radar') s.revealReason = 'attack';
     t.active = true;
     t.owner = s;
     t.team = s.team;
     t.dir.set(-Math.sin(aimYaw), 0, -Math.cos(aimYaw));
     t.pos.copy(s.position).addScaledVector(s.forward, s.def.length * 0.5 + 2);
-    t.pos.y = -1.1;
+    t.pos.y = -1.0;
     t.life = 0;
     t.maxLife = spec.range / spec.speed;
     t.wake = 0;
     t.mesh.visible = true;
     t.mesh.rotation.set(0, aimYaw, 0);
-    this.effects.spawnWaterSplash(_v1.copy(t.pos), 4);
+    this.effects.spawnWaterSplash(_v1.copy(t.pos), 6);
+    if (s.isPlayer && sound) sound.playSecondary('rockets');
   }
 
   _updateTorpedoes(dt, world, onDamage, sound, listenerPos) {
@@ -1138,20 +1248,50 @@ export class NavalForces {
     for (const t of this.torpedoes) {
       if (!t.active) continue;
       t.life += dt;
+
+      // Subtle acoustic homing toward the closest enemy surface ship inside a narrow forward cone
+      if (spec.turnRate > 0 && t.life > 0.25) {
+        let best = null;
+        let bestD = 360 * 360;
+        for (const s of this.ships) {
+          if (!s.alive || s.team === t.team || s.submerged) continue;
+          if (s.type === 'sub' && s.revealTimer <= 0) continue;
+          const dx = s.position.x - t.pos.x;
+          const dz = s.position.z - t.pos.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq > bestD || dSq < 1) continue;
+          const inv = 1 / Math.sqrt(dSq);
+          const dot = t.dir.x * dx * inv + t.dir.z * dz * inv;
+          if (dot > 0.91) {
+            bestD = dSq;
+            best = s;
+          }
+        }
+        if (best) {
+          const curYaw = Math.atan2(-t.dir.x, -t.dir.z);
+          const wantYaw = Math.atan2(-(best.position.x - t.pos.x), -(best.position.z - t.pos.z));
+          const err = wrapAngle(wantYaw - curYaw);
+          const nextYaw = wrapAngle(curYaw + clamp(err, -spec.turnRate * dt, spec.turnRate * dt));
+          t.dir.set(-Math.sin(nextYaw), 0, -Math.cos(nextYaw));
+          t.mesh.rotation.set(0, nextYaw, 0);
+        }
+      }
+
       t.pos.addScaledVector(t.dir, spec.speed * dt);
       t.mesh.position.copy(t.pos);
       t.wake += dt;
-      if (t.wake > 0.05) {
+      if (t.wake > 0.04) {
         t.wake = 0;
-        this.effects.spawnFoam(t.pos, 0.9, t.dir);
+        this.effects.spawnFoam(t.pos, 1.05, t.dir);
       }
       let hit = null;
       for (const s of this.ships) {
-        if (!s.alive || s.team === t.team || s.submerged) continue;
-        const r = s.def.beam * 0.5 + 1.6;
+        if (!s.alive || s.team === t.team) continue;
+        if (s.submerged && s.depth > 0.72) continue;
+        const r = s.def.beam * 0.5 + 2.4;
         _v1.copy(t.pos);
         _v1.y = s.position.y + (s.type === 'sub' ? 1.2 : 2.2);
-        if (s.hullPointDistSq(_v1) < r * r + 9) {
+        if (s.hullPointDistSq(_v1) < r * r + 10) {
           hit = s;
           break;
         }
@@ -1200,6 +1340,8 @@ export class NavalForces {
 
   _wake(s, dt) {
     if (Math.abs(s.speed) < 3) return;
+    // Unrevealed enemy submarines leave no visible wake on the surface
+    if (s.type === 'sub' && s.team === TEAM.RED && s.revealTimer <= 0) return;
     s.wakeTimer += dt;
     const every = s.type === 'boat' ? 0.05 : 0.07;
     if (s.wakeTimer < every) return;

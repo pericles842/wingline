@@ -164,8 +164,6 @@ Lo que se mantiene igual:
 
 ### Pendiente o ideas
 
-- Los barcos no capturan bases (por ahora solo combaten).
-- El marcador (Tab) solo cuenta las bajas hechas en avión.
 - Afinar los números del balance jugando.
 
 ## Estructura

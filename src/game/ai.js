@@ -56,7 +56,7 @@ export class BotAI {
     if (bot.def.ordnance?.type === 'sonar' && bot.ordnance > 0 && this.navalTargets && Math.random() < dt * 0.5) {
       const r2 = bot.def.ordnance.radius * bot.def.ordnance.radius * 0.8;
       for (const s of this.navalTargets) {
-        if (!s.alive || s.type !== 'sub' || s.team === bot.team || !s.submerged || s.revealTimer > 2) continue;
+        if (!s.alive || s.type !== 'sub' || s.team === bot.team || s.revealTimer > 2) continue;
         if ((s.position.x - bot.position.x) ** 2 + (s.position.z - bot.position.z) ** 2 < r2) {
           ctrl.fireOrdnance = true;
           break;
@@ -104,6 +104,7 @@ export class BotAI {
       }
     } else if (st.mode === 'STRIKE' && combatTarget && combatTarget.isShip) {
       // Strafing run on an enemy ship: line up low over the water and rake the hull
+      if (combatTarget.type === 'sub' && combatTarget.revealTimer <= 0) st.decisionTimer = 0;
       if (combatTarget.submerged && !(combatTarget.revealTimer > 0 && bot.ordnance > 0)) st.decisionTimer = 0;
       const dist = bot.position.distanceTo(combatTarget.position);
       const tHit = Math.min(1.6, dist / bot.def.primary.speed);
@@ -323,6 +324,7 @@ export class BotAI {
     let bestD = range * range;
     for (const s of this.navalTargets) {
       if (!s.alive || s.team === bot.team) continue;
+      if (s.type === 'sub' && s.revealTimer <= 0) continue;
       if (s.submerged && !(bot.classId === 'artillado' && bot.ordnance > 0 && s.revealTimer > 0)) continue;
       const dSq = bot.position.distanceToSquared(s.position);
       if (dSq < bestD) {

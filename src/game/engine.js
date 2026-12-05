@@ -65,7 +65,9 @@ export class GameEngine {
     this.ai.navalTargets = this.naval.ships;
     this.playerShip = null;
     this.navalCamYaw = 0;
+    this.navalCamPitch = 0;
     this.pendingDive = false;
+    this.playerStats = { kills: 0, deaths: 0, captures: 0, turretsDestroyed: 0 };
 
     this.aircraft = [];
     this.player = null;
@@ -175,6 +177,7 @@ export class GameEngine {
     this.lockedTarget = null;
     this.playerKillStreak = 0;
     this.lastPlayerKillTime = -99;
+    this.playerStats = { kills: 0, deaths: 0, captures: 0, turretsDestroyed: 0 };
     this.world.resetBases();
     this.weapons.clear();
     this.effects.clear();
@@ -253,16 +256,70 @@ export class GameEngine {
       const d = Math.hypot(s.position.x - plane.position.x, s.position.z - plane.position.z);
       if (d <= spec.radius) {
         s.revealTimer = Math.max(s.revealTimer, spec.duration);
+        s.revealReason = 'sonar';
         found++;
       }
     }
     if (plane.isPlayer) {
       this.hud.pushBaseEventFeedback(
-        'SONAR',
-        found > 0 ? `${found} SUBMARINO${found > 1 ? 'S' : ''} LOCALIZADO${found > 1 ? 'S' : ''} · ${spec.duration}s` : 'SIN CONTACTOS',
+        'SONAR ENJAMBRE',
+        found > 0 ? `${found} SUBMARINO${found > 1 ? 'S' : ''} DETECTADO${found > 1 ? 'S' : ''} · ${spec.duration}s` : 'SIN CONTACTOS EN EL ÁREA',
         'base'
       );
     }
+  }
+
+  _getScoreboardEntries() {
+    const activeUnit = this.mode === 'naval' && this.playerShip ? this.playerShip : this.player;
+    const playerTypeName =
+      this.mode === 'naval' && this.playerShip
+        ? this.playerShip.type === 'destroyer'
+          ? `Destructor (${this.playerShip.playerSeat === 'gunner' ? 'AA' : 'Cap.'})`
+          : this.playerShip.def.name
+        : this.player.def.name;
+
+    const entries = [
+      {
+        team: TEAM.BLUE,
+        callsign: 'TÚ',
+        unitName: playerTypeName,
+        kills: this.playerStats.kills,
+        deaths: this.playerStats.deaths,
+        captures: this.playerStats.captures,
+        isPlayer: true,
+        alive: !!activeUnit?.alive
+      }
+    ];
+
+    for (const a of this.aircraft) {
+      if (a.isPlayer) continue;
+      entries.push({
+        team: a.team,
+        callsign: a.callsign,
+        unitName: a.def.name,
+        kills: a.kills,
+        deaths: a.deaths,
+        captures: a.captures,
+        isPlayer: false,
+        alive: a.alive
+      });
+    }
+
+    for (const s of this.naval.ships) {
+      entries.push({
+        team: s.team,
+        callsign: s.baseCallsign,
+        unitName: s.def.name,
+        kills: s.kills,
+        deaths: s.deaths,
+        captures: s.captures,
+        isPlayer: false,
+        alive: s.alive,
+        isNaval: true
+      });
+    }
+
+    return entries;
   }
 
   _releaseShip() {
@@ -291,14 +348,16 @@ export class GameEngine {
     if (this.player.alive) this.player.hideForMenu();
     ship.isPlayer = true;
     ship.playerSeat = seat;
-    ship.throttleSet = ship.controls.throttle;
+    // Start moving smoothly if boarding a stationary ship so you jump straight into the action
+    ship.throttleSet = ship.speed < 6 ? 0.65 : THREE.MathUtils.clamp(ship.controls.throttle, 0.25, 1);
     this.playerShip = ship;
 
     this.mode = 'naval';
     document.body.classList.add('is-flying');
     this.mousePos.x = window.innerWidth * 0.5;
-    this.mousePos.y = window.innerHeight * 0.42;
+    this.mousePos.y = window.innerHeight * 0.44;
     this.navalCamYaw = 0;
+    this.navalCamPitch = 0;
     this.camPos
       .copy(ship.position)
       .addScaledVector(ship.forward, -ship.def.camDist)
@@ -306,7 +365,13 @@ export class GameEngine {
     this.hud.hideDeployOverlay();
     this.hud.setNavalMode(true);
     const seatLabel = type === 'destroyer' ? (seat === 'gunner' ? ' · ARTILLERO' : ' · CAPITÁN') : '';
-    this.hud.showToast(`A BORDO: ${ship.def.name.toUpperCase()}${seatLabel}`, 1.8);
+    const extraHint =
+      type === 'boat'
+        ? ' · CAPTURA BASES'
+        : type === 'sub'
+          ? ' · INVISIBLE HASTA ATACAR'
+          : '';
+    this.hud.showToast(`A BORDO: ${ship.def.name.toUpperCase()}${seatLabel}${extraHint}`, 2.1);
   }
 
   _applyNavalInput(dt) {
@@ -321,32 +386,61 @@ export class GameEngine {
     if (d.y < -0.004) t = Math.min(900, (o.y - 1.5) / -d.y);
     s.aimPoint.copy(o).addScaledVector(d, t);
     // Anti-air aim: a point along the ray at flak distance (or the water if it is closer)
-    s.aaAimPoint.copy(o).addScaledVector(d, Math.min(t, 320));
+    s.aaAimPoint.copy(o).addScaledVector(d, Math.min(t, 360));
+
+    // Naval ballistic lead assist when hovering near locked target's lead pip!
+    if (this.leadAssistActive && this.lockedTarget && this.lockedTarget.alive) {
+      if (s.type === 'destroyer' && s.playerSeat === 'gunner') {
+        s.aaAimPoint.copy(this.aimPoint);
+      } else {
+        s.aimPoint.copy(this.aimPoint);
+      }
+    }
 
     const gunner = s.type === 'destroyer' && s.playerSeat === 'gunner';
     if (!gunner) {
-      if (this.keys.has('KeyW')) s.throttleSet = Math.min(1, s.throttleSet + dt * 0.8);
-      if (this.keys.has('KeyS')) s.throttleSet = Math.max(-1, s.throttleSet - dt * 0.8);
+      if (this.keys.has('KeyW')) s.throttleSet = Math.min(1, s.throttleSet + dt * 1.65);
+      if (this.keys.has('KeyS')) s.throttleSet = Math.max(-1, s.throttleSet - dt * 1.65);
+      if (this.keys.has('KeyX')) s.throttleSet = 0;
       if (!this.keys.has('KeyW') && !this.keys.has('KeyS') && Math.abs(s.throttleSet) < 0.06) s.throttleSet = 0;
       c.throttle = s.throttleSet;
       let rudder = 0;
       if (this.keys.has('KeyA')) rudder += 1;
       if (this.keys.has('KeyD')) rudder -= 1;
       c.rudder = rudder;
+      c.boost = s.type !== 'sub' && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
+    } else {
+      c.boost = false;
     }
     c.firePrimary = this.mouseDownLeft || this.keys.has('Space');
-    c.fireSecondary = this.mouseDownRight || this.keys.has('KeyF');
-    if (this.pendingDive && s.type === 'sub') s.wantDive = !s.wantDive;
+    c.fireSecondary = s.type === 'destroyer' && (this.mouseDownRight || this.keys.has('KeyF'));
+    if (this.pendingDive && s.type === 'sub') {
+      s.wantDive = !s.wantDive;
+      // Diving after an attack kicks off a quick vanish (unless locked by radar/sonar!)
+      if (s.wantDive) {
+        if (s.revealReason === 'attack') s.revealTimer = Math.min(s.revealTimer, 1.5);
+        this.effects.spawnWaterSplash(s.position.clone().setY(0.5), 10);
+      }
+    }
     this.pendingDive = false;
     this.pendingEvade = 0;
 
-    // Free-look: Q / E or pushing the cursor to the screen edge swings the camera around the ship
-    let look = 0;
-    if (this.keys.has('KeyQ')) look += 1;
-    if (this.keys.has('KeyE')) look -= 1;
-    const ex = Math.abs(this.mouseNorm.x);
-    if (ex > 0.82) look -= Math.sign(this.mouseNorm.x) * ((ex - 0.82) / 0.18);
-    this.navalCamYaw = wrapCam(this.navalCamYaw + look * 1.5 * dt);
+    // Free-look: Q / E, edge pan, or R to recenter behind bow
+    if (this.keys.has('KeyR')) {
+      this.navalCamYaw *= Math.max(0, 1 - dt * 8);
+    } else {
+      let look = 0;
+      if (this.keys.has('KeyQ')) look += 1;
+      if (this.keys.has('KeyE')) look -= 1;
+      const ex = Math.abs(this.mouseNorm.x);
+      if (ex > 0.76) look -= Math.sign(this.mouseNorm.x) * ((ex - 0.76) / 0.24) * 1.1;
+      this.navalCamYaw = wrapCam(this.navalCamYaw + look * 2.25 * dt);
+    }
+    // Smooth vertical camera tilt following mouse Y (crucial for Destroyer AA & horizon scanning!)
+    const targetPitch = gunner
+      ? THREE.MathUtils.clamp(this.mouseNorm.y * 0.72 + 0.18, -0.05, 0.85)
+      : THREE.MathUtils.clamp(this.mouseNorm.y * 0.28, -0.18, 0.28);
+    this.navalCamPitch += (targetPitch - this.navalCamPitch) * Math.min(1, dt * 6);
   }
 
   _openDeployMenu() {
@@ -389,7 +483,7 @@ export class GameEngine {
       if (e.code === 'Tab') {
         e.preventDefault();
         this.scoreboardOpen = true;
-        this.hud.setScoreboardVisible(true, this.aircraft);
+        this.hud.setScoreboardVisible(true, this._getScoreboardEntries());
         return;
       }
 
@@ -440,7 +534,7 @@ export class GameEngine {
     window.addEventListener('keyup', (e) => {
       if (e.code === 'Tab') {
         this.scoreboardOpen = false;
-        this.hud.setScoreboardVisible(false, this.aircraft);
+        this.hud.setScoreboardVisible(false, this._getScoreboardEntries());
         return;
       }
       this.keys.delete(e.code);
@@ -492,24 +586,32 @@ export class GameEngine {
 
     // Smart ballistic lead-pip convergence assist when crosshair hovers near locked target's lead circle!
     this.leadAssistActive = false;
-    if (this.lockedTarget && this.lockedTarget.alive) {
-      const dist = this.player.position.distanceTo(this.lockedTarget.position);
-      const tHit = dist / this.player.def.primary.speed;
+    const activePlayer = this.mode === 'naval' ? this.playerShip : this.player;
+    if (activePlayer && activePlayer.alive && this.lockedTarget && this.lockedTarget.alive) {
+      const projSpeed =
+        activePlayer.isShip
+          ? activePlayer.type === 'destroyer' && activePlayer.playerSeat === 'gunner'
+            ? activePlayer.def.aa.speed
+            : activePlayer.def.primary.speed
+          : activePlayer.def.primary.speed;
+      const dist = activePlayer.position.distanceTo(this.lockedTarget.position);
+      const tHit = dist / projSpeed;
       const leadWorld = _toEnemy
         .copy(this.lockedTarget.position)
         .addScaledVector(this.lockedTarget.velocity, tHit);
+      if (this.lockedTarget.isShip) leadWorld.y = Math.max(1.8, leadWorld.y + 1.8);
       const leadProj = leadWorld.clone().project(this.camera);
       if (leadProj.z < 1) {
         const lx = (leadProj.x * 0.5 + 0.5) * w;
         const ly = (-leadProj.y * 0.5 + 0.5) * h;
         const pxDist = Math.hypot(lx - this.mousePos.x, ly - this.mousePos.y);
-        if (pxDist < 36) {
+        if (pxDist < (activePlayer.isShip ? 46 : 36)) {
           this.aimPoint.copy(leadWorld);
           this.leadAssistActive = true;
           return;
         }
       }
-      const convergeDist = THREE.MathUtils.clamp(dist, 60, 540);
+      const convergeDist = THREE.MathUtils.clamp(dist, 60, 620);
       this.aimPoint.copy(this.camera.position).addScaledVector(this.aimRayDir, convergeDist);
       return;
     }
@@ -560,26 +662,46 @@ export class GameEngine {
   }
 
   _findLockedTarget() {
-    if (!this.player.alive) return null;
-    const perks = this.world.getTeamPerks(this.player.team);
-    const maxDist = perks.radar ? 690 : 560;
-    const minDot = perks.radar ? 0.84 : 0.88;
+    const isNaval = this.mode === 'naval' && this.playerShip && this.playerShip.alive;
+    const active = isNaval ? this.playerShip : this.player;
+    if (!active || !active.alive) return null;
+
+    const perks = this.world.getTeamPerks(active.team);
+    const isAAGunner = isNaval && active.type === 'destroyer' && active.playerSeat === 'gunner';
+    const maxDist = isNaval
+      ? isAAGunner
+        ? active.def.aa.range
+        : active.type === 'sub'
+          ? active.def.torpedo.range
+          : active.def.main.range
+      : active.def.primary.range;
+    const minDot = isNaval ? 0.86 : perks.radar ? 0.84 : 0.88;
 
     let best = null;
     let bestScore = Infinity;
 
-    for (const a of this.aircraft) {
-      if (!a.alive || a.team === this.player.team || a.stealthTimer > 0) continue;
-      _toEnemy.copy(a.position).sub(this.camera.position);
+    const candidates = isNaval
+      ? isAAGunner
+        ? this.aircraft
+        : this.naval.ships
+      : this.allUnits;
+
+    for (const u of candidates) {
+      if (!u.alive || u.team === active.team || u.stealthTimer > 0) continue;
+      if (u.isShip && u.type === 'sub' && u.revealTimer <= 0) continue;
+      if (isNaval && active.type === 'sub' && u.isShip && u.submerged && u.depth > 0.72) continue;
+      _toEnemy.copy(u.position).sub(this.camera.position);
       const dist = _toEnemy.length();
       if (dist > maxDist || dist < 14) continue;
       _toEnemy.divideScalar(dist);
       const dot = this.aimRayDir.dot(_toEnemy);
       if (dot < minDot) continue;
-      const score = (1 - dot) * 520 + dist * 0.35;
+      // In planes, prefer enemy planes slightly when a ship and plane overlap
+      const shipBias = !isNaval && u.isShip ? 40 : 0;
+      const score = (1 - dot) * 520 + dist * 0.32 + shipBias;
       if (score < bestScore) {
         bestScore = score;
-        best = a;
+        best = u;
       }
     }
     return best;
@@ -596,7 +718,7 @@ export class GameEngine {
     this.winReason = reason;
     this.mode = 'ended';
     document.body.classList.remove('is-flying');
-    this.hud.showMatchEnd(winnerTeam, this.tickets, this.player, reason);
+    this.hud.showMatchEnd(winnerTeam, this.tickets, this.playerStats, reason);
   }
 
   _handleCarrierEvent(carrier, eventType, teamId, prevOwner, extra) {
@@ -662,11 +784,14 @@ export class GameEngine {
   }
 
   _handleBaseEvent(base, eventType, teamId, prevOwner, extra) {
+    const activeUnit = this.mode === 'naval' && this.playerShip?.alive ? this.playerShip : this.player;
+    const playerActive = !!(activeUnit && activeUnit.alive);
+
     if (eventType === 'tick') {
       if (
-        this.player.alive &&
+        playerActive &&
         teamId === TEAM.BLUE &&
-        base.hasAircraftPresence(this.player.id).active
+        base.hasAircraftPresence(activeUnit.id).active
       ) {
         this.sound.playCaptureTick(extra);
       }
@@ -691,11 +816,11 @@ export class GameEngine {
       this._drainTickets(prevOwner, WORLD.NEUTRALIZE_TICKET_LOSS);
       if (prevOwner === TEAM.BLUE) {
         this.hud.showToast(`BASE ${base.id} NEUTRALIZADA · PERDIMOS ${base.perk.short}`, 2.1);
-      } else if (this.player.alive) {
-        const dx = this.player.position.x - base.position.x;
-        const dz = this.player.position.z - base.position.z;
+      } else if (playerActive) {
+        const dx = activeUnit.position.x - base.position.x;
+        const dz = activeUnit.position.z - base.position.z;
         const nearBase =
-          base.hasAircraftPresence(this.player.id).active ||
+          base.hasAircraftPresence(activeUnit.id).active ||
           dx * dx + dz * dz <= WORLD.BASE_KILL_CAPTURE_RADIUS * WORLD.BASE_KILL_CAPTURE_RADIUS;
         if (nearBase) {
           this.hud.pushBaseEventFeedback(
@@ -709,16 +834,20 @@ export class GameEngine {
     }
 
     if (eventType === 'captured') {
+      if (extra?.playerCredited) {
+        this.playerStats.captures += 1;
+        this.player.captures = this.playerStats.captures;
+      }
       const enemyTeam = teamId === TEAM.BLUE ? TEAM.RED : TEAM.BLUE;
       this._drainTickets(enemyTeam, WORLD.CAPTURE_TICKET_LOSS);
       const friendly = teamId === TEAM.BLUE;
       this.sound.playBaseEvent(friendly);
 
-      if (friendly && this.player.alive) {
-        const dx = this.player.position.x - base.position.x;
-        const dz = this.player.position.z - base.position.z;
+      if (friendly && playerActive) {
+        const dx = activeUnit.position.x - base.position.x;
+        const dz = activeUnit.position.z - base.position.z;
         const nearBase =
-          base.hasAircraftPresence(this.player.id).active ||
+          base.hasAircraftPresence(activeUnit.id).active ||
           dx * dx + dz * dz <= WORLD.BASE_KILL_CAPTURE_RADIUS * WORLD.BASE_KILL_CAPTURE_RADIUS;
         if (nearBase) {
           this.hud.pushBaseCaptureFeedback(
@@ -733,6 +862,11 @@ export class GameEngine {
             2.4
           );
         }
+      } else if (friendly) {
+        this.hud.showToast(
+          `AZUL CAPTURÓ ${base.id} (${base.perk.short} ACTIVO) · -${WORLD.CAPTURE_TICKET_LOSS} RIVAL`,
+          2.4
+        );
       } else {
         this.hud.showToast(`ROJO CAPTURÓ BASE ${base.id} (${base.name.toUpperCase()})`, 2.2);
       }
@@ -750,7 +884,12 @@ export class GameEngine {
       const listenerPos = this.player.alive ? this.player.position : this.camPos;
       this.sound.playExplosion(base.turretWorldPos.distanceTo(listenerPos));
       if (attacker && !attacker.isTurret) {
-        attacker.turretsDestroyed = (attacker.turretsDestroyed || 0) + 1;
+        if (attacker.isPlayer) {
+          this.playerStats.turretsDestroyed += 1;
+          this.player.turretsDestroyed = this.playerStats.turretsDestroyed;
+        } else {
+          attacker.turretsDestroyed = (attacker.turretsDestroyed || 0) + 1;
+        }
       }
 
       const attackerTeam =
@@ -828,7 +967,12 @@ export class GameEngine {
     this.sound.playExplosion(victim.position.distanceTo(this.camera.position));
 
     if (attacker && attacker !== victim && attacker.team !== victim.team) {
-      attacker.kills += 1;
+      if (attacker.isPlayer) {
+        this.playerStats.kills += 1;
+        this.player.kills = this.playerStats.kills;
+      } else {
+        attacker.kills += 1;
+      }
       if (!this.matchEnded) this._drainTickets(victim.team, victim.def.tickets);
       if (attacker.isPlayer) {
         this.hud.pushElimination({
@@ -845,6 +989,10 @@ export class GameEngine {
     this.hud.pushKillfeed(attacker, victim);
 
     if (victim.isPlayer) {
+      this.playerStats.deaths += 1;
+      this.player.deaths = this.playerStats.deaths;
+      // Do not double-count player death on the AI ship's own row
+      victim.deaths = Math.max(0, victim.deaths - 1);
       this.lastDeathPos.copy(victim.position);
       this.lastDeathPos.y = 6;
       this.killer = attacker && attacker !== victim && attacker.position ? attacker : null;
@@ -876,7 +1024,12 @@ export class GameEngine {
     this.sound.playExplosion(victim.position.distanceTo(listenerPos));
 
     if (attacker && attacker !== victim && attacker.team !== victim.team) {
-      attacker.kills += 1;
+      if (attacker.isPlayer) {
+        this.playerStats.kills += 1;
+        this.player.kills = this.playerStats.kills;
+      } else {
+        attacker.kills += 1;
+      }
       if (!this.matchEnded && !attacker.isTurret) {
         this._drainTickets(victim.team, WORLD.KILL_TICKET_LOSS);
       }
@@ -937,6 +1090,8 @@ export class GameEngine {
     this.hud.pushKillfeed(attacker, victim);
 
     if (victim.isPlayer) {
+      this.playerStats.deaths += 1;
+      this.player.deaths = this.playerStats.deaths;
       this.lastDeathPos.copy(victim.position);
       // Kill-cam: remember who shot us down so the spectator camera can follow them
       this.killer = attacker && attacker !== victim && attacker.position ? attacker : null;
@@ -956,16 +1111,21 @@ export class GameEngine {
     if (this.mode === 'naval' && this.playerShip && this.playerShip.alive) {
       const s = this.playerShip;
       const gunner = s.type === 'destroyer' && s.playerSeat === 'gunner';
-      const dist = gunner ? s.def.camDist * 0.62 : s.def.camDist;
-      const height = gunner ? s.def.camHeight * 0.85 : s.def.camHeight;
+      const dist = gunner ? s.def.camDist * 0.56 : s.def.camDist;
+      const height = gunner
+        ? Math.max(8, s.def.camHeight * 0.82 - this.navalCamPitch * 10)
+        : Math.max(5, s.def.camHeight - this.navalCamPitch * 12);
       const yawC = s.yaw + this.navalCamYaw;
       const fx = -Math.sin(yawC);
       const fz = -Math.cos(yawC);
-      _camDesiredPos.set(s.position.x - fx * dist, Math.max(4, height), s.position.z - fz * dist);
-      this.camPos.lerp(_camDesiredPos, Math.min(1, dt * 5));
-      _camTarget.set(s.position.x + fx * 70, gunner ? 22 : 8, s.position.z + fz * 70);
-      this.camLook.lerp(_camTarget, Math.min(1, dt * 6));
-      this.camera.fov += (60 - this.camera.fov) * Math.min(1, dt * 4);
+      _camDesiredPos.set(s.position.x - fx * dist, height, s.position.z - fz * dist);
+      this.camPos.lerp(_camDesiredPos, Math.min(1, dt * 7));
+      const lookY = gunner ? 16 + Math.sin(this.navalCamPitch) * 140 : 6 + Math.sin(this.navalCamPitch) * 48;
+      const lookDist = gunner ? 120 * Math.cos(this.navalCamPitch) : 85;
+      _camTarget.set(s.position.x + fx * lookDist, lookY, s.position.z + fz * lookDist);
+      this.camLook.lerp(_camTarget, Math.min(1, dt * 8));
+      const targetFov = s.boosting ? 66 : 60;
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 5);
       this.camera.updateProjectionMatrix();
       this.camera.position.copy(this.camPos);
       if (this.shakeTime > 0) {
@@ -1096,19 +1256,20 @@ export class GameEngine {
 
     // 1. Player or Bot Controls
     if (this.mode === 'naval' && this.playerShip && this.playerShip.alive) {
-      this.lockedTarget = null;
       this._applyNavalInput(dt);
+      this.lockedTarget = this._findLockedTarget();
     } else if (this.playerShip) {
       const c = this.playerShip.controls;
       c.firePrimary = false;
       c.fireSecondary = false;
       c.rudder = 0;
+      c.boost = false;
     }
     if (this.mode === 'flying' && this.player.alive) {
       this._applyPlayerInput();
       this.lockedTarget = this._findLockedTarget();
     } else {
-      this.lockedTarget = null;
+      if (this.mode !== 'naval') this.lockedTarget = null;
       if (this.player.alive) {
         // Hold safe level cruise while player inspects class menu
         const c = this.player.controls;
@@ -1235,6 +1396,16 @@ export class GameEngine {
       world: this.world,
       aircraft: this.aircraft,
       onDamage: (attacker, victim, dmg, pos) => this._handleDamage(attacker, victim, dmg, pos),
+      onSubDetected: (plane, sub, duration) => {
+        if (plane.isPlayer) {
+          this.sound.playCaptureTick(2);
+          this.hud.pushBaseEventFeedback(
+            'RADAR ENJAMBRE',
+            `SUBMARINO DETECTADO · ${duration}s`,
+            'base'
+          );
+        }
+      },
       sound: this.sound,
       listenerPos: this.camera.position,
       matchEnded: this.matchEnded
@@ -1272,7 +1443,8 @@ export class GameEngine {
       this.effects,
       (carrier, eventType, teamId, prevOwner, extra) => {
         this._handleCarrierEvent(carrier, eventType, teamId, prevOwner, extra);
-      }
+      },
+      this.naval.ships
     );
 
     if (!this.matchEnded) {
@@ -1408,13 +1580,16 @@ export class GameEngine {
         world: this.world,
         ship: this.playerShip,
         unitList: this.allUnits,
+        torpedoes: this.naval.torpedoes,
         camera: this.camera,
+        lockedTarget: this.lockedTarget,
+        leadAssistActive: this.leadAssistActive,
         mousePos: this.mousePos
       });
     }
 
     if (this.scoreboardOpen) {
-      this.hud.setScoreboardVisible(true, this.aircraft);
+      this.hud.setScoreboardVisible(true, this._getScoreboardEntries());
     }
 
     this._raf = requestAnimationFrame((t) => this._loop(t));
