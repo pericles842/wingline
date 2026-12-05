@@ -1,0 +1,1445 @@
+import * as THREE from 'three';
+import { AIRCRAFT_CLASSES, CLASS_ORDER } from './classes.js';
+import { TEAM, TEAM_META, WORLD } from './constants.js';
+import { renderAircraftThumbnails } from './voxelBuilder.js';
+
+const _proj = new THREE.Vector3();
+const _camForward = new THREE.Vector3();
+
+export class HUD {
+  constructor(callbacks) {
+    this.callbacks = callbacks;
+    this.canvas = document.getElementById('hud-canvas');
+    this.ctx = this.canvas.getContext('2d');
+
+    this.elScoreBlue = document.getElementById('score-blue');
+    this.elScoreRed = document.getElementById('score-red');
+    this.elBarBlue = document.getElementById('bar-blue');
+    this.elBarRed = document.getElementById('bar-red');
+    this.elBleedBlue = document.getElementById('bleed-blue');
+    this.elBleedRed = document.getElementById('bleed-red');
+    this.elMatchAlert = document.getElementById('match-alert');
+    this.elBaseBadges = {};
+    for (const id of ['A', 'B', 'C', 'D', 'E']) {
+      this.elBaseBadges[id] = document.querySelector(`.base-badge[data-base="${id}"]`);
+    }
+
+    this.elKillfeed = document.getElementById('killfeed');
+    this.elZoneBanner = document.getElementById('zone-banner');
+    this.elZoneTitle = document.getElementById('zone-title');
+    this.elZoneStatus = document.getElementById('zone-status');
+    this.elZoneBarFill = document.getElementById('zone-bar-fill');
+    this.elZoneSub = document.getElementById('zone-sub');
+    this.elToast = document.getElementById('event-toast');
+    this.elElimFeed = document.getElementById('elim-feed');
+
+    this.elFlightPanel = document.getElementById('flight-panel');
+    this.elRadarFrame = document.getElementById('radar-frame');
+    this.elRadarLabel = document.getElementById('radar-label');
+    this.elSpeed = document.getElementById('hud-speed');
+    this.elAlt = document.getElementById('hud-alt');
+    this.elClass = document.getElementById('hud-class');
+    this.elKeyW = document.getElementById('key-w');
+    this.elKeyS = document.getElementById('key-s');
+    this.elThrottleState = document.getElementById('hud-throttle-state');
+    this.elSpeedBar = document.getElementById('hud-speed-bar');
+    this.elCruiseTick = document.getElementById('hud-cruise-tick');
+    this.elMaxTick = document.getElementById('hud-max-tick');
+    this.elHpText = document.getElementById('hud-hp-text');
+    this.elHpBar = document.getElementById('hud-hp-bar');
+    this.elBoostBar = document.getElementById('hud-boost-bar');
+    this.elSecName = document.getElementById('hud-sec-name');
+    this.elSecState = document.getElementById('hud-sec-state');
+    this.elSecBar = document.getElementById('hud-sec-bar');
+
+    this.elDeployOverlay = document.getElementById('deploy-overlay');
+    this.elDeployStatus = document.getElementById('deploy-status');
+    this.elClassPrev = document.getElementById('btn-class-prev');
+    this.elClassNext = document.getElementById('btn-class-next');
+    this.elClassRole = document.getElementById('menu-class-role');
+    this.elClassName = document.getElementById('menu-class-name');
+    this.elClassThumb = document.getElementById('menu-class-thumb');
+    this.elClassMeta = document.getElementById('menu-class-meta');
+    this.elClassDots = document.getElementById('class-dots');
+    this.elMsSpeed = document.getElementById('ms-speed');
+    this.elMsAgility = document.getElementById('ms-agility');
+    this.elMsArmor = document.getElementById('ms-armor');
+    this.elMsCapture = document.getElementById('ms-capture');
+
+    this.elSpawnPrev = document.getElementById('btn-spawn-prev');
+    this.elSpawnNext = document.getElementById('btn-spawn-next');
+    this.elSpawnName = document.getElementById('menu-spawn-name');
+    this.elSpawnHint = document.getElementById('menu-spawn-hint');
+    this.elBtnDeploy = document.getElementById('btn-deploy');
+    this.elBtnDeployLabel = document.getElementById('btn-deploy-label');
+
+    this.elScoreboard = document.getElementById('scoreboard');
+    this.elSbBlue = document.getElementById('sb-blue-body');
+    this.elSbRed = document.getElementById('sb-red-body');
+
+    this.elEndOverlay = document.getElementById('end-overlay');
+    this.elEndKicker = document.getElementById('end-kicker');
+    this.elEndTitle = document.getElementById('end-title');
+    this.elEndScoreline = document.getElementById('end-scoreline');
+    this.elEndStats = document.getElementById('end-stats');
+
+    this.elBtnInvert = document.getElementById('btn-invert');
+    this.elBtnMute = document.getElementById('btn-mute');
+    this.elBtnMenu = document.getElementById('btn-menu');
+    this.elBtnRestart = document.getElementById('btn-restart');
+
+    this.selectedClassId = 'caza';
+    this.selectedSpawnMode = 'carrier';
+    this.canForwardSpawnNow = false;
+    this.thumbs = {};
+    this.killfeedItems = [];
+    this.elimItems = [];
+    this.hitmarkerTimer = 0;
+    this.hitmarkerDuration = 0.16;
+    this.hitmarkerKill = false;
+    this.damageArcs = [];
+    this.toastTimer = 0;
+
+    this._buildClassCards();
+    this._bindButtons();
+    this.resize();
+  }
+
+  _buildClassCards() {
+    this.thumbs = renderAircraftThumbnails(TEAM.BLUE);
+    if (this.elClassDots) {
+      this.elClassDots.innerHTML = '';
+      for (const id of CLASS_ORDER) {
+        const dot = document.createElement('button');
+        dot.type = 'button';
+        dot.className = 'class-dot';
+        dot.dataset.classId = id;
+        dot.title = AIRCRAFT_CLASSES[id].name;
+        dot.addEventListener('click', () => this.selectClass(id));
+        this.elClassDots.appendChild(dot);
+      }
+    }
+    this.selectClass(this.selectedClassId);
+    this.setSpawnMode('carrier');
+  }
+
+  _bindButtons() {
+    this.elBtnDeploy.addEventListener('click', () => {
+      this.callbacks.onDeploy(this.selectedClassId, this.selectedSpawnMode);
+    });
+    this.elClassPrev?.addEventListener('click', () => this.stepClass(-1));
+    this.elClassNext?.addEventListener('click', () => this.stepClass(1));
+    this.elSpawnPrev?.addEventListener('click', () => this.toggleSpawnMode());
+    this.elSpawnNext?.addEventListener('click', () => this.toggleSpawnMode());
+    this.elBtnInvert.addEventListener('click', () => {
+      const inv = this.callbacks.onToggleInvert();
+      this.setInvertLabel(inv);
+    });
+    this.elBtnMute.addEventListener('click', () => {
+      const muted = this.callbacks.onToggleMute();
+      this.setMuteLabel(muted);
+    });
+    this.elBtnMenu.addEventListener('click', () => {
+      this.callbacks.onOpenDeployMenu();
+    });
+    this.elBtnRestart.addEventListener('click', () => {
+      this.callbacks.onRestartMatch();
+    });
+  }
+
+  stepClass(dir) {
+    const idx = CLASS_ORDER.indexOf(this.selectedClassId);
+    const next = (idx + dir + CLASS_ORDER.length) % CLASS_ORDER.length;
+    this.selectClass(CLASS_ORDER[next]);
+  }
+
+  toggleSpawnMode() {
+    if (!this.canForwardSpawnNow) {
+      this.setSpawnMode('carrier');
+      return;
+    }
+    this.setSpawnMode(this.selectedSpawnMode === 'carrier' ? 'baseB' : 'carrier');
+  }
+
+  setInvertLabel(inverted) {
+    this.elBtnInvert.textContent = inverted ? 'Eje Y: Inv' : 'Eje Y: Norm';
+  }
+
+  setMuteLabel(muted) {
+    this.elBtnMute.textContent = muted ? 'Sonido: Off' : 'Sonido: On';
+  }
+
+  selectClass(classId) {
+    if (!AIRCRAFT_CLASSES[classId]) return;
+    this.selectedClassId = classId;
+    const def = AIRCRAFT_CLASSES[classId];
+
+    if (this.elClassName) this.elClassName.textContent = def.name.toUpperCase();
+    if (this.elClassRole) this.elClassRole.textContent = def.role.toUpperCase();
+    if (this.elClassThumb && this.thumbs[classId]) this.elClassThumb.src = this.thumbs[classId];
+    if (this.elMsSpeed) this.elMsSpeed.style.width = `${def.stats.speed}%`;
+    if (this.elMsAgility) this.elMsAgility.style.width = `${def.stats.agility}%`;
+    if (this.elMsArmor) this.elMsArmor.style.width = `${def.stats.armor}%`;
+    if (this.elMsCapture) this.elMsCapture.style.width = `${def.stats.capture}%`;
+    if (this.elClassMeta) {
+      this.elClassMeta.innerHTML = `<div>${def.primary.name} · ${def.secondary.name}</div><div style="opacity:0.75;margin-top:3px;font-size:9.5px">${def.summary}</div>`;
+    }
+    if (this.elClassDots) {
+      this.elClassDots.querySelectorAll('.class-dot').forEach((d) => {
+        d.classList.toggle('active', d.dataset.classId === classId);
+      });
+    }
+    this.callbacks.onClassPreviewChange?.(classId);
+  }
+
+  setSpawnMode(mode) {
+    this.selectedSpawnMode = mode === 'baseB' && this.canForwardSpawnNow ? 'baseB' : 'carrier';
+    if (this.elSpawnName) {
+      this.elSpawnName.textContent =
+        this.selectedSpawnMode === 'baseB' ? 'BASE C · FORTALEZA' : 'PORTAAVIONES';
+    }
+    if (this.elSpawnHint) {
+      this.elSpawnHint.textContent =
+        this.selectedSpawnMode === 'baseB'
+          ? 'Despliegue directo en el centro'
+          : this.canForwardSpawnNow
+          ? 'Base C disponible con ‹ ›'
+          : 'Captura Base C para despliegue avanzado';
+    }
+  }
+
+  showDeployOverlay(mode = 'start', countdown = 0, canForwardSpawn = false) {
+    this.elDeployOverlay.classList.remove('hidden');
+    this.elFlightPanel.classList.add('hidden');
+    this.elRadarFrame.classList.add('hidden');
+    this.elZoneBanner.classList.add('hidden');
+
+    this.canForwardSpawnNow = !!canForwardSpawn;
+    if (this.elSpawnPrev) this.elSpawnPrev.disabled = !this.canForwardSpawnNow;
+    if (this.elSpawnNext) this.elSpawnNext.disabled = !this.canForwardSpawnNow;
+    this.setSpawnMode(this.selectedSpawnMode);
+
+    const setBtnText = (txt) => {
+      if (this.elBtnDeployLabel) this.elBtnDeployLabel.textContent = txt;
+      else this.elBtnDeploy.textContent = txt;
+    };
+
+    if (mode === 'respawn' && countdown > 0) {
+      this.elDeployStatus.classList.remove('hidden');
+      this.elDeployStatus.textContent = `DERRIBADO · REAPARICIÓN EN ${countdown.toFixed(1)}s`;
+      this.elBtnDeploy.disabled = true;
+      setBtnText(`ESPERANDO ${Math.ceil(countdown)}s`);
+    } else if (mode === 'pause') {
+      this.elDeployStatus.classList.remove('hidden');
+      this.elDeployStatus.textContent = 'EN PAUSA · LA BATALLA CONTINÚA';
+      this.elBtnDeploy.disabled = false;
+      setBtnText('CONTINUAR');
+    } else {
+      this.elDeployStatus.classList.add('hidden');
+      this.elBtnDeploy.disabled = false;
+      setBtnText('DESPEGAR');
+    }
+  }
+
+  hideDeployOverlay() {
+    this.elDeployOverlay.classList.add('hidden');
+    this.elFlightPanel.classList.remove('hidden');
+    this.elRadarFrame.classList.remove('hidden');
+  }
+
+  showMatchEnd(winnerTeam, tickets, player, reason = 'tickets') {
+    this.elDeployOverlay.classList.add('hidden');
+    this.elFlightPanel.classList.add('hidden');
+    this.elRadarFrame.classList.add('hidden');
+    this.elMatchAlert?.classList.add('hidden');
+    this.elEndOverlay.classList.remove('hidden');
+
+    const blueWon = winnerTeam === TEAM.BLUE;
+    if (this.elEndKicker) {
+      this.elEndKicker.textContent =
+        reason === 'domination'
+          ? 'VICTORIA POR DOMINIO TOTAL (5 BASES)'
+          : 'VICTORIA POR AGOTAMIENTO DE REFUERZOS';
+    }
+    this.elEndTitle.textContent = blueWon ? 'Victoria del Equipo Azul' : 'Victoria del Equipo Rojo';
+    this.elEndTitle.style.color = blueWon ? 'var(--blue)' : 'var(--red)';
+    this.elEndScoreline.textContent = `${Math.ceil(tickets[TEAM.BLUE])} — ${Math.ceil(tickets[TEAM.RED])}`;
+    this.elEndStats.innerHTML = `
+      Derribos: <strong>${player.kills}</strong> · Caídas: <strong>${player.deaths}</strong> · Bases: <strong>${player.captures}</strong> · Torretas AA: <strong>${player.turretsDestroyed || 0}</strong>
+    `;
+  }
+
+  hideMatchEnd() {
+    this.elEndOverlay.classList.add('hidden');
+  }
+
+  setScoreboardVisible(visible, aircraftList) {
+    this.elScoreboard.classList.toggle('hidden', !visible);
+    if (!visible) return;
+
+    const renderTeam = (teamId, tbody) => {
+      const list = aircraftList
+        .filter((a) => a.team === teamId)
+        .sort((a, b) => b.kills * 3 + b.captures * 4 - (a.kills * 3 + a.captures * 4));
+
+      tbody.innerHTML = list
+        .map(
+          (a) => `
+          <tr class="${a.isPlayer ? 'is-player' : ''} ${!a.alive ? 'is-dead' : ''}">
+            <td>${a.callsign}</td>
+            <td>${a.def.name}</td>
+            <td>${a.kills}</td>
+            <td>${a.deaths}</td>
+            <td>${a.captures}</td>
+          </tr>`
+        )
+        .join('');
+    };
+
+    renderTeam(TEAM.BLUE, this.elSbBlue);
+    renderTeam(TEAM.RED, this.elSbRed);
+  }
+
+  triggerHitmarker(isKill = false) {
+    this.hitmarkerDuration = isKill ? 0.36 : 0.15;
+    this.hitmarkerTimer = this.hitmarkerDuration;
+    this.hitmarkerKill = isKill;
+  }
+
+  pushElimination({ callsign, className, distance, points, streak = 1 }) {
+    const streakLabel =
+      streak === 2
+        ? 'DOBLE BAJA'
+        : streak === 3
+        ? 'TRIPLE BAJA'
+        : streak >= 4
+        ? `RACHA ×${streak}`
+        : '';
+
+    const el = document.createElement('div');
+    el.className = 'elim-row';
+    el.innerHTML = `
+      <span class="elim-pip"></span>
+      <div class="elim-main">
+        <span class="elim-tag">ELIMINADO</span>
+        <span class="elim-name">${callsign}</span>
+        <span class="elim-meta">${className.toUpperCase()} · ${distance}m</span>
+        ${streakLabel ? `<span class="elim-streak">${streakLabel}</span>` : ''}
+      </div>
+      <span class="elim-pts">-${points} RIVAL</span>
+    `;
+    this.elElimFeed.appendChild(el);
+    this.elimItems.push({ el, ttl: 2.9, fading: false });
+
+    while (this.elimItems.length > 3) {
+      const oldest = this.elimItems.shift();
+      oldest.el.remove();
+    }
+  }
+
+  pushBaseCaptureFeedback(baseId, baseName, ticketShock, perkLabel = '') {
+    const el = document.createElement('div');
+    el.className = 'elim-row kind-base';
+    el.innerHTML = `
+      <span class="elim-pip"></span>
+      <div class="elim-main">
+        <span class="elim-tag">BASE CAPTURADA</span>
+        <span class="elim-name">${baseId} · ${baseName.toUpperCase()}</span>
+        ${perkLabel ? `<span class="elim-meta">+${perkLabel}</span>` : ''}
+      </div>
+      <span class="elim-pts">-${ticketShock} RIVAL</span>
+    `;
+    this.elElimFeed.appendChild(el);
+    this.elimItems.push({ el, ttl: 2.8, fading: false });
+
+    while (this.elimItems.length > 3) {
+      const oldest = this.elimItems.shift();
+      oldest.el.remove();
+    }
+  }
+
+  pushBaseEventFeedback(title, detail, kind = 'base') {
+    const el = document.createElement('div');
+    el.className = `elim-row kind-${kind}`;
+    el.innerHTML = `
+      <span class="elim-pip"></span>
+      <div class="elim-main">
+        <span class="elim-name">${title}</span>
+        <span class="elim-meta">${detail}</span>
+      </div>
+    `;
+    this.elElimFeed.appendChild(el);
+    this.elimItems.push({ el, ttl: 2.6, fading: false });
+
+    while (this.elimItems.length > 3) {
+      const oldest = this.elimItems.shift();
+      oldest.el.remove();
+    }
+  }
+
+  triggerDamageIndicator(angleRad) {
+    // Merge with an existing recent indicator from roughly the same direction, or add a new one
+    for (const arc of this.damageArcs) {
+      const diff = Math.abs(Math.atan2(Math.sin(arc.angle - angleRad), Math.cos(arc.angle - angleRad)));
+      if (diff < 0.35) {
+        arc.angle = angleRad;
+        arc.ttl = 0.9;
+        arc.maxTtl = 0.9;
+        return;
+      }
+    }
+    this.damageArcs.push({ angle: angleRad, ttl: 0.9, maxTtl: 0.9 });
+    if (this.damageArcs.length > 4) this.damageArcs.shift();
+  }
+
+  showToast(text, duration = 2.2) {
+    this.elToast.textContent = text;
+    this.elToast.classList.remove('hidden');
+    this.toastTimer = duration;
+  }
+
+  pushKillfeed(attacker, victim) {
+    const aCls = attacker && attacker.team === TEAM.BLUE ? 'kf-blue' : 'kf-red';
+    const vCls = victim.team === TEAM.BLUE ? 'kf-blue' : 'kf-red';
+    const aName = attacker ? `${attacker.callsign}` : 'TERRENO';
+    const html = `<span class="${aCls}">${aName}</span><span class="kf-sep">→</span><span class="${vCls}">${victim.callsign}</span>`;
+    this.killfeedItems.unshift({ html, ttl: 6.5 });
+    if (this.killfeedItems.length > 5) this.killfeedItems.pop();
+    this._renderKillfeed();
+  }
+
+  _renderKillfeed() {
+    this.elKillfeed.innerHTML = this.killfeedItems
+      .map((item) => `<div class="kf-item">${item.html}</div>`)
+      .join('');
+  }
+
+  resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+    this.canvas.width = Math.floor(this.width * dpr);
+    this.canvas.height = Math.floor(this.height * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  update(dt, state) {
+    const {
+      tickets,
+      bleedingTeam = TEAM.NEUTRAL,
+      dominationTeam = TEAM.NEUTRAL,
+      dominationTimer = 0,
+      finalPhase = false,
+      world,
+      player,
+      aircraftList,
+      camera,
+      lockedTarget,
+      leadAssistActive,
+      cloudMist = 0,
+      mousePos,
+      flying
+    } = state;
+
+    // Timers
+    if (this.hitmarkerTimer > 0) this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
+    for (let i = this.damageArcs.length - 1; i >= 0; i--) {
+      this.damageArcs[i].ttl -= dt;
+      if (this.damageArcs[i].ttl <= 0) this.damageArcs.splice(i, 1);
+    }
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) this.elToast.classList.add('hidden');
+    }
+
+    // Prune killfeed
+    let kfChanged = false;
+    for (let i = this.killfeedItems.length - 1; i >= 0; i--) {
+      this.killfeedItems[i].ttl -= dt;
+      if (this.killfeedItems[i].ttl <= 0) {
+        this.killfeedItems.splice(i, 1);
+        kfChanged = true;
+      }
+    }
+    if (kfChanged) this._renderKillfeed();
+
+    // Age out subtle elimination banners cleanly
+    for (let i = this.elimItems.length - 1; i >= 0; i--) {
+      const item = this.elimItems[i];
+      item.ttl -= dt;
+      if (item.ttl <= 0.35 && !item.fading) {
+        item.fading = true;
+        item.el.classList.add('is-fading');
+      }
+      if (item.ttl <= 0) {
+        item.el.remove();
+        this.elimItems.splice(i, 1);
+      }
+    }
+
+    // Update top Conquest ticket bar (300 -> 0)
+    const tB = Math.max(0, Math.ceil(tickets[TEAM.BLUE]));
+    const tR = Math.max(0, Math.ceil(tickets[TEAM.RED]));
+    this.elScoreBlue.textContent = tB;
+    this.elScoreRed.textContent = tR;
+    this.elBarBlue.style.width = `${(tB / WORLD.START_TICKETS) * 100}%`;
+    this.elBarRed.style.width = `${(tR / WORLD.START_TICKETS) * 100}%`;
+    this.elBleedBlue?.classList.toggle('hidden', bleedingTeam !== TEAM.BLUE);
+    this.elBleedRed?.classList.toggle('hidden', bleedingTeam !== TEAM.RED);
+
+    // Match tension status pill (15s Total Domination or Final Phase)
+    if (this.elMatchAlert) {
+      if (dominationTeam !== TEAM.NEUTRAL) {
+        this.elMatchAlert.classList.remove('hidden', 'dom-blue', 'dom-red', 'final-phase');
+        const sec = Math.max(0, dominationTimer).toFixed(1);
+        if (dominationTeam === TEAM.BLUE) {
+          this.elMatchAlert.classList.add('dom-blue');
+          this.elMatchAlert.textContent = `DOMINIO TOTAL AZUL · ${sec}s`;
+        } else {
+          this.elMatchAlert.classList.add('dom-red');
+          this.elMatchAlert.textContent = `DOMINIO TOTAL ROJO · ¡ROMPE UNA BASE! ${sec}s`;
+        }
+      } else if (finalPhase) {
+        this.elMatchAlert.classList.remove('hidden', 'dom-blue', 'dom-red', 'final-phase');
+        this.elMatchAlert.classList.add('final-phase');
+        this.elMatchAlert.textContent = 'FASE FINAL · REAPARICIÓN RÁPIDA';
+      } else {
+        this.elMatchAlert.classList.add('hidden');
+      }
+    }
+
+    // Update base badges A, B, C
+    for (const b of world.bases) {
+      const el = this.elBaseBadges[b.id];
+      if (!el) continue;
+      el.classList.toggle('owner-blue', b.owner === TEAM.BLUE);
+      el.classList.toggle('owner-red', b.owner === TEAM.RED);
+      el.classList.toggle('contested', b.contested);
+      const fill = el.querySelector('.base-meter-fill');
+      fill.style.width = `${Math.abs(b.progress) * 100}%`;
+      fill.style.background =
+        b.progress >= 0
+          ? b.owner === TEAM.BLUE
+            ? '#ffffff'
+            : TEAM_META[TEAM.BLUE].hex
+          : b.owner === TEAM.RED
+          ? '#ffffff'
+          : TEAM_META[TEAM.RED].hex;
+    }
+
+    // Clear 2D overlay canvas
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, this.width, this.height);
+
+    if (!flying || !player.alive) {
+      this.elZoneBanner.classList.add('hidden');
+      return;
+    }
+
+    // Update flight telemetry panel
+    const def = player.def;
+    const kmh = Math.round(player.speed * 3.6);
+    this.elSpeed.textContent = kmh;
+    this.elAlt.textContent = Math.max(0, Math.round(player.position.y * 2.5));
+    this.elClass.textContent = def.name.toUpperCase();
+
+    // Live W / S / Shift speed & throttle bar
+    const minS = def.minSpeed * 0.9;
+    const topS = def.boostSpeed;
+    const speedPct = THREE.MathUtils.clamp(((player.speed - minS) / (topS - minS)) * 100, 2, 100);
+    const cruisePct = THREE.MathUtils.clamp(((def.cruiseSpeed - minS) / (topS - minS)) * 100, 0, 100);
+    const maxPct = THREE.MathUtils.clamp(((def.maxSpeed - minS) / (topS - minS)) * 100, 0, 100);
+
+    const thr = player.controls.throttle;
+    const isBoosting = player.boosting || player.dashTimer > 0;
+    this.elSpeedBar.style.width = `${speedPct}%`;
+    this.elCruiseTick.style.left = `${cruisePct}%`;
+    this.elMaxTick.style.left = `${maxPct}%`;
+    this.elKeyW.classList.toggle('active-w', thr > 0.1);
+    this.elKeyS.classList.toggle('active-s', thr < -0.1);
+    this.elSpeedBar.classList.toggle('boosting', isBoosting);
+    this.elSpeedBar.classList.toggle('accelerating', !isBoosting && thr > 0.1);
+    this.elSpeedBar.classList.toggle('braking', !isBoosting && thr < -0.1);
+
+    if (player.empTimer > 0) {
+      this.elThrottleState.textContent = `PEM ${player.empTimer.toFixed(1)}s`;
+      this.elThrottleState.style.color = '#66e3ff';
+    } else if (player.stealthTimer > 0) {
+      this.elThrottleState.textContent = `SIGILO ${player.stealthTimer.toFixed(1)}s`;
+      this.elThrottleState.style.color = '#66e3ff';
+    } else if (player.vulcanoSpin > 0.15) {
+      this.elThrottleState.textContent = `MINIGUN ${Math.round(player.vulcanoSpin * 100)}%`;
+      this.elThrottleState.style.color = 'var(--amber)';
+    } else if (isBoosting || player.stormBoostTimer > 0) {
+      this.elThrottleState.textContent = player.stormBoostTimer > 0 ? 'SOBRECARGA' : 'IMPULSO';
+      this.elThrottleState.style.color = 'var(--amber)';
+    } else if (thr > 0.1) {
+      this.elThrottleState.textContent = 'ACELERANDO';
+      this.elThrottleState.style.color = 'var(--blue)';
+    } else if (thr < -0.1) {
+      this.elThrottleState.textContent = def.brakeTurnBonus ? 'GIRO CERRADO' : 'FRENANDO';
+      this.elThrottleState.style.color = def.brakeTurnBonus ? 'var(--amber)' : 'var(--text-dim)';
+    } else {
+      this.elThrottleState.textContent = 'CRUCERO';
+      this.elThrottleState.style.color = '#ffffff';
+    }
+    const hpPct = Math.max(0, (player.hp / player.maxHp) * 100);
+    this.elHpText.textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
+    this.elHpBar.style.width = `${hpPct}%`;
+    this.elHpBar.classList.toggle('low', hpPct < 35);
+    this.elBoostBar.style.width = `${player.boostEnergy * 100}%`;
+
+    this.elSecName.textContent = player.def.secondary.name.toUpperCase();
+    const secReady = player.secondaryCooldown <= 0.05;
+    const secPct = secReady
+      ? 100
+      : (1 - player.secondaryCooldown / player.def.secondary.cooldown) * 100;
+    this.elSecBar.style.width = `${secPct}%`;
+    if (player.empTimer > 0) {
+      this.elSecState.textContent = 'BLOQUEADO · PEM';
+      this.elSecState.style.color = '#66e3ff';
+    } else if (player.stealthTimer > 0) {
+      this.elSecState.textContent = `CRÍTICO +60%`;
+      this.elSecState.style.color = '#66e3ff';
+    } else if (player.shieldTimer > 0) {
+      this.elSecState.textContent = `ESCUDO ${player.shieldTimer.toFixed(1)}s`;
+      this.elSecState.style.color = 'var(--amber)';
+    } else {
+      this.elSecState.textContent = secReady
+        ? 'LISTO · F'
+        : `${player.secondaryCooldown.toFixed(1)}s`;
+      this.elSecState.style.color = '#ffffff';
+    }
+
+    // Check if player is inside enemy restricted home carrier, landed/approaching friendly carrier, capturing a fleet carrier, or in a base
+    this.elZoneSub?.classList.add('hidden');
+    let capturingCarrier = null;
+    let carrierPres = null;
+    if (world.carriers) {
+      for (const c of world.carriers) {
+        if (!c.capturable) continue;
+        const pres = c.hasAircraftPresence(player.id);
+        if (pres.active && (c.owner !== TEAM.BLUE || c.progress < 0.99 || c.contested)) {
+          capturingCarrier = c;
+          carrierPres = pres;
+          if (pres.inside) break;
+        }
+      }
+    }
+
+    if (player.inEnemyRestricted) {
+      this.elZoneBanner.classList.remove('hidden');
+      this.elZoneTitle.textContent = 'PORTAAVIONES ENEMIGO PROTEGIDO';
+      this.elZoneStatus.textContent = 'FUEGO ANTIAÉREO · RETÍRATE';
+      this.elZoneStatus.style.color = 'var(--red)';
+      this.elZoneBarFill.style.width = '100%';
+      this.elZoneBarFill.style.background = 'var(--red)';
+    } else if (player.landingState === 'LANDED') {
+      const pct = Math.round(player.resupplyProgress * 100);
+      const rem = Math.max(0, player.resupplyDuration - player.resupplyTimer).toFixed(1);
+      this.elZoneBanner.classList.remove('hidden');
+      this.elZoneTitle.textContent = `PORTAAVIONES · RECARGANDO ${pct}%`;
+      this.elZoneStatus.textContent = `LISTO EN ${rem}s (W ABORTAR)`;
+      this.elZoneStatus.style.color = 'var(--teal)';
+      this.elZoneBarFill.style.width = `${pct}%`;
+      this.elZoneBarFill.style.background = 'var(--teal)';
+    } else if (player.landingState === 'TAKEOFF') {
+      this.elZoneBanner.classList.remove('hidden');
+      this.elZoneTitle.textContent = 'PORTAAVIONES · CATAPULTA';
+      this.elZoneStatus.textContent = 'AVIÓN REPARADO Y LISTO';
+      this.elZoneStatus.style.color = 'var(--teal)';
+      this.elZoneBarFill.style.width = '100%';
+      this.elZoneBarFill.style.background = 'var(--teal)';
+    } else if (capturingCarrier) {
+      const graceSuffix =
+        carrierPres && !carrierPres.inside
+          ? ` · GIRO ${carrierPres.graceRemaining.toFixed(1)}s`
+          : '';
+      this.elZoneBanner.classList.remove('hidden');
+      this.elZoneTitle.textContent = `${capturingCarrier.name.toUpperCase()} (${capturingCarrier.id})`;
+      if (capturingCarrier.contested) {
+        this.elZoneStatus.textContent = `EN DISPUTA${graceSuffix}`;
+        this.elZoneStatus.style.color = 'var(--amber)';
+      } else if (capturingCarrier.capturingTeam === TEAM.BLUE) {
+        this.elZoneStatus.textContent = `${
+          capturingCarrier.owner === TEAM.RED ? 'NEUTRALIZANDO' : 'CAPTURANDO'
+        }${graceSuffix}`;
+        this.elZoneStatus.style.color = 'var(--blue)';
+      } else {
+        this.elZoneStatus.textContent = `PORTAAVIONES RIVAL${graceSuffix}`;
+        this.elZoneStatus.style.color = 'var(--red)';
+      }
+      this.elZoneBarFill.style.width = `${Math.abs(capturingCarrier.progress) * 100}%`;
+      this.elZoneBarFill.style.background =
+        capturingCarrier.progress >= 0 ? 'var(--blue)' : 'var(--red)';
+      if (this.elZoneSub) {
+        this.elZoneSub.innerHTML = `<span>AZUL ${capturingCarrier.blueCount} vs ${capturingCarrier.redCount} ROJO</span><span>CAPTURA PARA ACTIVAR RECARGA Y VIDA</span>`;
+        this.elZoneSub.classList.remove('hidden');
+      }
+    } else if (player.inSupplyApproach) {
+      this.elZoneBanner.classList.remove('hidden');
+      this.elZoneTitle.textContent = 'PORTAAVIONES ALIADO · RECARGA';
+      this.elZoneStatus.textContent =
+        player.position.y < 68
+          ? 'REPARANDO · S PARA ATERRIZAR EN CUBIERTA'
+          : 'BAJA A CUBIERTA O ATERRIZA (S FRENAR)';
+      this.elZoneStatus.style.color = 'var(--teal)';
+      this.elZoneBarFill.style.width = `${Math.min(100, (player.hp / player.maxHp) * 100)}%`;
+      this.elZoneBarFill.style.background = 'var(--teal)';
+    } else {
+      let activeBase = null;
+      let activePresence = null;
+      for (const b of world.bases) {
+        const pres = b.hasAircraftPresence
+          ? b.hasAircraftPresence(player.id)
+          : {
+              active:
+                player.position.y <= WORLD.BASE_CAPTURE_MAX_Y &&
+                (player.position.x - b.position.x) ** 2 +
+                  (player.position.z - b.position.z) ** 2 <=
+                  b.radius * b.radius,
+              inside: true,
+              graceRemaining: WORLD.BASE_GRACE_TIME
+            };
+        if (pres.active) {
+          activeBase = b;
+          activePresence = pres;
+          if (pres.inside) break;
+        }
+      }
+      if (activeBase) {
+        const graceSuffix =
+          activePresence && !activePresence.inside
+            ? ` · GIRO ${activePresence.graceRemaining.toFixed(1)}s`
+            : '';
+        this.elZoneBanner.classList.remove('hidden');
+        this.elZoneTitle.textContent = `BASE ${activeBase.id} · ${activeBase.name.toUpperCase()}`;
+        if (activeBase.contested) {
+          this.elZoneStatus.textContent = `EN DISPUTA${graceSuffix}`;
+          this.elZoneStatus.style.color = 'var(--amber)';
+        } else if (activeBase.owner === TEAM.BLUE && activeBase.progress >= 0.99) {
+          this.elZoneStatus.textContent = `ALIADA · ${activeBase.perk.short}`;
+          this.elZoneStatus.style.color = 'var(--teal)';
+        } else if (activeBase.capturingTeam === TEAM.BLUE) {
+          this.elZoneStatus.textContent = `${
+            activeBase.owner === TEAM.RED ? 'NEUTRALIZANDO' : 'CAPTURANDO'
+          }${graceSuffix}`;
+          this.elZoneStatus.style.color = 'var(--blue)';
+        } else {
+          this.elZoneStatus.textContent = `ZONA ENEMIGA${graceSuffix}`;
+          this.elZoneStatus.style.color = 'var(--red)';
+        }
+        this.elZoneBarFill.style.width = `${Math.abs(activeBase.progress) * 100}%`;
+        this.elZoneBarFill.style.background =
+          activeBase.progress >= 0 ? 'var(--blue)' : 'var(--red)';
+
+        if (this.elZoneSub) {
+          let subRight = activeBase.perk.desc.toUpperCase();
+          if (activeBase.owner === TEAM.RED) {
+            subRight = activeBase.turretAlive
+              ? 'DESTRUYE AA (-50% CONTROL)'
+              : 'AA DESTRUIDA · VEL. x1.35';
+          } else if (activeBase.owner !== TEAM.BLUE || activeBase.progress < 0.99) {
+            subRight = 'PASADA BAJA +18% · DERRIBO +25%';
+          }
+          this.elZoneSub.innerHTML = `<span>AZUL ${activeBase.blueCount} vs ${activeBase.redCount} ROJO</span><span>${subRight}</span>`;
+          this.elZoneSub.classList.remove('hidden');
+        }
+      } else {
+        this.elZoneBanner.classList.add('hidden');
+      }
+    }
+
+    // Draw subtle soft edge mist when slicing directly through a cumulus cloud (center stays clear!)
+    if (cloudMist > 0.02) {
+      const grad = ctx.createRadialGradient(
+        this.width * 0.5,
+        this.height * 0.5,
+        Math.min(this.width, this.height) * 0.22,
+        this.width * 0.5,
+        this.height * 0.5,
+        Math.max(this.width, this.height) * 0.72
+      );
+      grad.addColorStop(0, `rgba(240, 250, 255, ${(cloudMist * 0.06).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(232, 247, 255, ${(cloudMist * 0.34).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, this.width, this.height);
+    }
+
+    // Draw crisp 2D tactical HUD elements
+    camera.getWorldDirection(_camForward);
+    this._drawBaseMarkers(ctx, world, player, camera);
+    this._drawAircraftMarkers(ctx, aircraftList, player, lockedTarget, camera);
+    this._drawSpeedTape(ctx, player);
+    this._drawReticleAndAim(ctx, player, lockedTarget, leadAssistActive, mousePos, camera);
+    this._drawRadar(ctx, world, aircraftList, player);
+  }
+
+  _drawSpeedTape(ctx, player) {
+    const def = player.def;
+    const minS = def.minSpeed * 0.9;
+    const topS = def.boostSpeed;
+    const norm = THREE.MathUtils.clamp((player.speed - minS) / (topS - minS), 0, 1);
+    const cruiseNorm = THREE.MathUtils.clamp((def.cruiseSpeed - minS) / (topS - minS), 0, 1);
+    const maxNorm = THREE.MathUtils.clamp((def.maxSpeed - minS) / (topS - minS), 0, 1);
+
+    const thr = player.controls.throttle;
+    const isBoosting = player.boosting || player.dashTimer > 0;
+    const kmh = Math.round(player.speed * 3.6);
+
+    const x = 26;
+    const h = 152;
+    const topY = this.height * 0.5 - h * 0.5;
+    const botY = topY + h;
+    const barW = 7;
+
+    ctx.save();
+
+    // Clean translucent vertical speed rail matching the lightweight HUD
+    ctx.fillStyle = 'rgba(13, 24, 36, 0.36)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
+    ctx.lineWidth = 1;
+    ctx.fillRect(x, topY, barW, h);
+    ctx.strokeRect(x, topY, barW, h);
+
+    // Live filled level from bottom
+    const fillH = Math.max(2, norm * h);
+    const fillCol = isBoosting
+      ? '#ffd43b'
+      : thr > 0.1
+      ? '#ffffff'
+      : thr < -0.1
+      ? 'rgba(255, 255, 255, 0.5)'
+      : '#74c0fc';
+    ctx.fillStyle = fillCol;
+    ctx.fillRect(x + 1, botY - fillH, barW - 2, fillH);
+
+    // Cruise and Max (W) reference ticks
+    const cruiseY = botY - cruiseNorm * h;
+    const maxY = botY - maxNorm * h;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x - 3, cruiseY);
+    ctx.lineTo(x + barW + 3, cruiseY);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 212, 59, 0.9)';
+    ctx.beginPath();
+    ctx.moveTo(x - 2, maxY);
+    ctx.lineTo(x + barW + 3, maxY);
+    ctx.stroke();
+
+    // Moving pointer triangle + crisp floating KM/H readout
+    const py = botY - norm * h;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(x + barW + 2, py);
+    ctx.lineTo(x + barW + 7, py - 3.5);
+    ctx.lineTo(x + barW + 7, py + 3.5);
+    ctx.closePath();
+    ctx.fill();
+
+    const tagX = x + barW + 10;
+    const tagW = 46;
+    const tagH = 17;
+    ctx.fillStyle = 'rgba(13, 24, 36, 0.54)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.fillRect(tagX, py - tagH * 0.5, tagW, tagH);
+    ctx.strokeRect(tagX, py - tagH * 0.5, tagW, tagH);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 11px ui-monospace, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${kmh}`, tagX + tagW * 0.5, py + 0.5);
+
+    // Top / Bottom key cues
+    ctx.font = '700 10px ui-monospace, Consolas, monospace';
+    ctx.textAlign = 'left';
+    ctx.shadowColor = 'rgba(10, 20, 30, 0.85)';
+    ctx.shadowBlur = 5;
+    if (isBoosting) {
+      ctx.fillStyle = '#ffd43b';
+      ctx.fillText('SHIFT ▲▲', x - 2, topY - 10);
+    } else {
+      ctx.fillStyle = thr > 0.1 ? '#ffffff' : 'rgba(255, 255, 255, 0.86)';
+      ctx.fillText(thr > 0.1 ? 'W ▲' : 'W', x - 1, topY - 10);
+    }
+
+    ctx.fillStyle = thr < -0.1 ? '#ffffff' : 'rgba(255, 255, 255, 0.86)';
+    ctx.fillText(thr < -0.1 ? 'S ▼' : 'S', x - 1, botY + 12);
+
+    ctx.restore();
+  }
+
+  _projectToScreen(worldPos, camera) {
+    _proj.copy(worldPos).project(camera);
+    const inFront = _proj.z < 1;
+    const x = (_proj.x * 0.5 + 0.5) * this.width;
+    const y = (-_proj.y * 0.5 + 0.5) * this.height;
+    return { x, y, inFront };
+  }
+
+  _drawBaseMarkers(ctx, world, player, camera) {
+    const pad = 42;
+    for (const b of world.bases) {
+      const markerWorld = b.beaconPos.clone();
+      markerWorld.y += 76;
+      const p = this._projectToScreen(markerWorld, camera);
+      const dist = Math.round(player.position.distanceTo(b.position));
+
+      let sx = p.x;
+      let sy = p.y;
+      let clamped = false;
+
+      if (!p.inFront) {
+        sx = this.width - sx;
+        sy = this.height - pad;
+        clamped = true;
+      }
+      if (sx < pad || sx > this.width - pad || sy < 72 || sy > this.height - pad) {
+        sx = Math.max(pad, Math.min(this.width - pad, sx));
+        sy = Math.max(74, Math.min(this.height - pad, sy));
+        clamped = true;
+      }
+
+      const color = b.contested
+        ? '#d98218'
+        : b.owner === TEAM.BLUE
+        ? '#2563a6'
+        : b.owner === TEAM.RED
+        ? '#c93b32'
+        : '#475569';
+
+      ctx.save();
+      ctx.translate(sx, sy);
+
+      // Clean minimalist square badge
+      ctx.fillStyle = 'rgba(246, 248, 250, 0.88)';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.fillRect(-11, -11, 22, 22);
+      ctx.strokeRect(-11, -11, 22, 22);
+
+      ctx.fillStyle = color;
+      ctx.font = '700 12px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(b.id, 0, 0.5);
+
+      if (!clamped) {
+        ctx.fillStyle = 'rgba(20, 32, 43, 0.78)';
+        ctx.font = '600 10px ui-monospace, Consolas, monospace';
+        ctx.fillText(`${dist}m`, 0, 20);
+      }
+
+      ctx.restore();
+
+      // Subtle 3D target bracket on enemy active Base AA Turret when within strafing range
+      if (b.turretAlive && b.owner !== TEAM.NEUTRAL && b.owner !== player.team && dist < 380) {
+        const tp = this._projectToScreen(b.turretWorldPos, camera);
+        if (tp.inFront && tp.x > 16 && tp.x < this.width - 16 && tp.y > 50 && tp.y < this.height - 16) {
+          ctx.save();
+          ctx.translate(tp.x, tp.y);
+          ctx.strokeStyle = '#f08c00';
+          ctx.lineWidth = 1.6;
+          ctx.strokeRect(-7, -7, 14, 14);
+          // Thin turret HP bar
+          const pct = Math.max(0, b.turretHp / b.turretMaxHp);
+          ctx.fillStyle = 'rgba(20, 32, 43, 0.45)';
+          ctx.fillRect(-11, -13, 22, 3);
+          ctx.fillStyle = '#ff6b35';
+          ctx.fillRect(-11, -13, 22 * pct, 3);
+          ctx.fillStyle = '#14202b';
+          ctx.font = '700 9px ui-monospace, Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('AA', 0, 16);
+          ctx.restore();
+        }
+      }
+    }
+
+    // 3D markers for all 6 Aircraft Carriers (Home & Capturable Fleet Carriers!)
+    const lowHp = player.hp < player.maxHp * 0.65;
+    for (const c of world.carriers || []) {
+      const isFriendly = c.owner === player.team;
+      const isNeutral = c.owner === TEAM.NEUTRAL;
+      if (!c.capturable && !isFriendly) continue;
+
+      const mPos = c.position.clone();
+      mPos.y += 46;
+      const p = this._projectToScreen(mPos, camera);
+      const dist = Math.round(player.position.distanceTo(c.position));
+      if (!isFriendly && dist > 1050) continue;
+
+      if (p.inFront || (isFriendly && lowHp)) {
+        let sx = p.inFront ? p.x : this.width - p.x;
+        let sy = p.inFront ? p.y : this.height - pad;
+        let clamped = !p.inFront;
+        if (sx < pad || sx > this.width - pad || sy < 72 || sy > this.height - pad) {
+          sx = Math.max(pad, Math.min(this.width - pad, sx));
+          sy = Math.max(74, Math.min(this.height - pad, sy));
+          clamped = true;
+        }
+        if (!clamped || (isFriendly && lowHp)) {
+          const borderCol = isFriendly ? '#12b886' : isNeutral ? '#64748b' : '#c93b32';
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.fillStyle = 'rgba(246, 248, 250, 0.9)';
+          ctx.strokeStyle = borderCol;
+          ctx.lineWidth = 2;
+          ctx.fillRect(-11, -9, 22, 18);
+          ctx.strokeRect(-11, -9, 22, 18);
+          ctx.fillStyle = borderCol;
+          ctx.font = '700 13px ui-monospace, Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('+', 0, 0.5);
+          if (!clamped) {
+            ctx.fillStyle = 'rgba(20, 32, 43, 0.8)';
+            ctx.font = '600 9.5px ui-monospace, Consolas, monospace';
+            const tag = c.capturable ? c.id : 'BASE';
+            ctx.fillText(`${tag} ${dist}m`, 0, 18);
+          }
+          ctx.restore();
+        }
+      }
+    }
+  }
+
+  _drawAircraftMarkers(ctx, aircraftList, player, lockedTarget, camera) {
+    for (const a of aircraftList) {
+      if (!a.alive || a === player) continue;
+      const dist = player.position.distanceTo(a.position);
+      if (dist > 780) continue;
+
+      const p = this._projectToScreen(a.position, camera);
+      if (!p.inFront) continue;
+      if (p.x < -20 || p.x > this.width + 20 || p.y < -20 || p.y > this.height + 20) continue;
+
+      const isEnemy = a.team !== player.team;
+      if (isEnemy && a.stealthTimer > 0) continue; // Optical cloak hides Espectro!
+      const isLocked = a === lockedTarget;
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+
+      if (isEnemy) {
+        const size = isLocked ? 9 : 6;
+        const isMarked = a.markedTimer > 0;
+        const isEmp = a.empTimer > 0;
+        const isShielded = a.shieldTimer > 0;
+
+        ctx.strokeStyle = isEmp
+          ? '#66e3ff'
+          : isLocked
+            ? '#b91c1c'
+            : 'rgba(201, 59, 50, 0.85)';
+        ctx.lineWidth = isLocked ? 2 : 1.4;
+
+        // Crisp diamond bracket
+        ctx.beginPath();
+        ctx.moveTo(0, -size);
+        ctx.lineTo(size, 0);
+        ctx.lineTo(0, size);
+        ctx.lineTo(-size, 0);
+        ctx.closePath();
+        ctx.stroke();
+
+        // Outer cyan target-mark diamond (+20% incoming damage from Tactical Pulse!)
+        if (isMarked) {
+          const ms = size + 4;
+          ctx.strokeStyle = '#38d9a9';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(0, -ms);
+          ctx.lineTo(ms, 0);
+          ctx.lineTo(0, ms);
+          ctx.lineTo(-ms, 0);
+          ctx.closePath();
+          ctx.stroke();
+        }
+
+        // Thin HP bar when close, damaged, marked, or locked
+        if (isLocked || isMarked || isEmp || dist < 340 || a.hp < a.maxHp) {
+          const bw = 26;
+          const pct = Math.max(0, a.hp / a.maxHp);
+          ctx.fillStyle = 'rgba(20, 32, 43, 0.35)';
+          ctx.fillRect(-bw / 2, -size - 8, bw, 3);
+          ctx.fillStyle = isShielded ? '#ffd43b' : '#c93b32';
+          ctx.fillRect(-bw / 2, -size - 8, bw * pct, 3);
+        }
+
+        if (isLocked || isMarked || isEmp) {
+          ctx.font = '700 10px ui-monospace, Consolas, monospace';
+          ctx.textAlign = 'center';
+          if (isEmp) {
+            ctx.fillStyle = '#66e3ff';
+            ctx.fillText('PEM', 0, -size - 12);
+          } else if (isMarked) {
+            ctx.fillStyle = '#38d9a9';
+            ctx.fillText('+20%', 0, -size - 12);
+          }
+          if (isLocked) {
+            ctx.fillStyle = '#14202b';
+            ctx.fillText(`${a.def.name.toUpperCase()} ${Math.round(dist)}m`, 0, size + 13);
+          }
+        }
+      } else if (dist < 460) {
+        // Subtle minimalist ally chevron so sky never looks cluttered
+        ctx.strokeStyle = 'rgba(37, 99, 166, 0.65)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-4, 2);
+        ctx.lineTo(0, -3);
+        ctx.lineTo(4, 2);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  _drawReticleAndAim(ctx, player, lockedTarget, leadAssistActive, mousePos, camera) {
+    // 1. Ballistic lead pip on locked enemy (highlights crisply when your crosshair is lined up!)
+    if (lockedTarget && lockedTarget.alive) {
+      const dist = player.position.distanceTo(lockedTarget.position);
+      const tHit = dist / player.def.primary.speed;
+      const leadWorld = lockedTarget.position
+        .clone()
+        .addScaledVector(lockedTarget.velocity, tHit);
+      const leadScreen = this._projectToScreen(leadWorld, camera);
+      const enemyScreen = this._projectToScreen(lockedTarget.position, camera);
+
+      if (leadScreen.inFront) {
+        ctx.save();
+        if (enemyScreen.inFront) {
+          ctx.strokeStyle = leadAssistActive
+            ? 'rgba(255, 69, 38, 0.72)'
+            : 'rgba(224, 49, 49, 0.5)';
+          ctx.lineWidth = leadAssistActive ? 1.5 : 1.2;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(enemyScreen.x, enemyScreen.y);
+          ctx.lineTo(leadScreen.x, leadScreen.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        const r = leadAssistActive ? 10 : 8;
+        ctx.strokeStyle = leadAssistActive ? '#ff3b1f' : '#e03131';
+        ctx.lineWidth = leadAssistActive ? 2.4 : 2;
+        ctx.beginPath();
+        ctx.arc(leadScreen.x, leadScreen.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = leadAssistActive ? '#ff3b1f' : '#e03131';
+        ctx.fillRect(leadScreen.x - 1.5, leadScreen.y - 1.5, 3, 3);
+        ctx.restore();
+      }
+    }
+
+    // 2. Clean minimalist circle + center dot cursor with soft shadow (no yellow/black!)
+    const pad = 22;
+    const rawCx = mousePos ? mousePos.x : this.width * 0.5;
+    const rawCy = mousePos ? mousePos.y : this.height * 0.5;
+    const cx = THREE.MathUtils.clamp(rawCx, pad, this.width - pad);
+    const cy = THREE.MathUtils.clamp(rawCy, pad, this.height - pad);
+
+    const midX = this.width * 0.5;
+    const midY = this.height * 0.5;
+    const pullDx = cx - midX;
+    const pullDy = cy - midY;
+    const pullDist = Math.hypot(pullDx, pullDy);
+
+    const mainCol = leadAssistActive ? '#ff3b1f' : '#ffffff';
+    const softShadow = 'rgba(15, 28, 42, 0.52)';
+
+    // Clean breadcrumb dots leading from screen center when cursor is pulled left/right/up/down
+    if (pullDist > 85) {
+      const fade = THREE.MathUtils.clamp((pullDist - 85) / 105, 0, 1);
+      ctx.save();
+      ctx.shadowColor = softShadow;
+      ctx.shadowBlur = 4;
+      for (let i = 1; i <= 3; i++) {
+        const t = 0.28 + i * 0.18;
+        const bx = midX + pullDx * t;
+        const by = midY + pullDy * t;
+        const r = 1.6 + i * 0.65;
+        ctx.globalAlpha = fade * (0.3 + i * 0.2);
+        ctx.fillStyle = mainCol;
+        ctx.beginPath();
+        ctx.arc(bx, by, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Ring opens smoothly while firing and eases back when you stop
+    const firingNow = player.controls.firePrimary;
+    this._reticleKick = THREE.MathUtils.lerp(this._reticleKick || 0, firingNow ? 1 : 0, firingNow ? 0.35 : 0.12);
+    const firingKick = this._reticleKick * 5.5;
+    const ringR = (leadAssistActive ? 12.5 : 15.5) + firingKick;
+
+    // Clean open circle + pinpoint center dot with subtle shadow for effortless visibility over clouds & sky
+    ctx.save();
+    ctx.shadowColor = softShadow;
+    ctx.shadowBlur = 5;
+    ctx.strokeStyle = mainCol;
+    ctx.lineWidth = leadAssistActive ? 2.4 : 2.1;
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = mainCol;
+    ctx.beginPath();
+    ctx.arc(0, 0, leadAssistActive ? 2.8 : 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Multi-directional incoming fire indicators hugging right around the circle!
+    if (this.damageArcs.length > 0) {
+      const arcR = ringR + 8;
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (const arc of this.damageArcs) {
+        const norm = Math.max(0, arc.ttl / arc.maxTtl);
+        const alpha = Math.min(1, norm * 1.4);
+        const a = arc.angle;
+
+        ctx.shadowColor = 'rgba(20, 10, 10, 0.45)';
+        ctx.shadowBlur = 4;
+        ctx.strokeStyle = `rgba(255, 59, 31, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = 3.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, arcR, a - 0.42, a + 0.42);
+        ctx.stroke();
+
+        // Sharp outward chevron tip pointing straight toward the shooter
+        const tipR = arcR + 6.5;
+        const baseR = arcR + 1.2;
+        ctx.fillStyle = `rgba(255, 59, 31, ${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * tipR, Math.sin(a) * tipR);
+        ctx.lineTo(Math.cos(a - 0.14) * baseR, Math.sin(a - 0.14) * baseR);
+        ctx.lineTo(Math.cos(a + 0.14) * baseR, Math.sin(a + 0.14) * baseR);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Hitmarker X ticks (BFV-style snappy punch; bold fiery orange-red expanding double-tick on kill!)
+    if (this.hitmarkerTimer > 0) {
+      const norm = this.hitmarkerTimer / Math.max(0.01, this.hitmarkerDuration);
+      const easeOut = 1 - Math.pow(1 - norm, 2);
+
+      if (this.hitmarkerKill) {
+        const expand = (1 - norm) * 8;
+        const d1 = 7 + expand * 0.45;
+        const d2 = 17 + expand;
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, norm * 1.6);
+
+        // White crisp halo behind kill ticks
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.lineWidth = 4.4;
+        ctx.beginPath();
+        ctx.moveTo(-d2, -d2);
+        ctx.lineTo(-d1, -d1);
+        ctx.moveTo(d2, -d2);
+        ctx.lineTo(d1, -d1);
+        ctx.moveTo(-d2, d2);
+        ctx.lineTo(-d1, d1);
+        ctx.moveTo(d2, d2);
+        ctx.lineTo(d1, d1);
+        ctx.stroke();
+
+        // Vivid BFV kill red-orange X
+        ctx.strokeStyle = '#ff3b1f';
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+
+        // Subtle expanding diamond pulse
+        const r = 13 + (1 - norm) * 14;
+        ctx.strokeStyle = 'rgba(255, 92, 51, 0.8)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(0, -r);
+        ctx.lineTo(r, 0);
+        ctx.lineTo(0, r);
+        ctx.lineTo(-r, 0);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        const d1 = 6;
+        const d2 = 11 + easeOut * 3;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(-d2, -d2);
+        ctx.lineTo(-d1, -d1);
+        ctx.moveTo(d2, -d2);
+        ctx.lineTo(d1, -d1);
+        ctx.moveTo(-d2, d2);
+        ctx.lineTo(-d1, d1);
+        ctx.moveTo(d2, d2);
+        ctx.lineTo(d1, d1);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#14202b';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  _drawRadar(ctx, world, aircraftList, player) {
+    const size = 164;
+    const rx = 16 + size * 0.5;
+    const ry = this.height - 16 - size * 0.5;
+    const r = size * 0.5;
+    const perks = world.getTeamPerks?.(player.team);
+    const hasRadarPerk = !!perks?.radar;
+    const worldRange = hasRadarPerk ? 2100 : 1580;
+    if (this.elRadarLabel) {
+      this.elRadarLabel.textContent = hasRadarPerk
+        ? 'RADAR+ (FARO) · TAB MARCADOR'
+        : 'RADAR · TAB MARCADOR';
+    }
+
+    ctx.save();
+    ctx.translate(rx, ry);
+
+    // Lightweight translucent radar frame matching the clean HUD
+    ctx.fillStyle = 'rgba(13, 24, 36, 0.44)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+    ctx.lineWidth = 1;
+    ctx.fillRect(-r, -r, size, size);
+    ctx.strokeRect(-r, -r, size, size);
+
+    // Clip to radar box
+    ctx.beginPath();
+    ctx.rect(-r + 1, -r + 1, size - 2, size - 2);
+    ctx.clip();
+
+    // Subtle range rings & crosshairs
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.48, 0, Math.PI * 2);
+    ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
+    ctx.moveTo(-r, 0);
+    ctx.lineTo(r, 0);
+    ctx.moveTo(0, -r);
+    ctx.lineTo(0, r);
+    ctx.stroke();
+
+    // Rotate relative to player heading so "UP" on radar is always ahead!
+    const cosY = Math.cos(player.yaw);
+    const sinY = Math.sin(player.yaw);
+    const toRadar = (wx, wz) => {
+      const dx = wx - player.position.x;
+      const dz = wz - player.position.z;
+      // Local right = (cosY, -sinY), local forward = (-sinY, -cosY)
+      const lx = dx * cosY - dz * sinY;
+      const lz = dx * sinY + dz * cosY; // negative is ahead
+      return {
+        x: (lx / worldRange) * r,
+        y: (lz / worldRange) * r
+      };
+    };
+
+    // Draw ALL 6 Aircraft Carriers on radar (2 Home Carriers + 4 Capturable Fleet Carriers!)
+    for (const c of world.carriers || []) {
+      const isOwn = c.owner === player.team;
+      const isNeutral = c.owner === TEAM.NEUTRAL;
+      const isEnemyHome = !c.capturable && !isOwn;
+      const pt = toRadar(c.position.x, c.position.z);
+      const bx = Math.max(-r + 10, Math.min(r - 10, pt.x));
+      const by = Math.max(-r + 10, Math.min(r - 10, pt.y));
+
+      const col = isOwn
+        ? '#12b886'
+        : isNeutral
+          ? '#94a3b8'
+          : '#e03131';
+
+      ctx.save();
+      // Crisp naval carrier rectangle with "+" (or "×" for restricted enemy home carrier)
+      ctx.fillStyle = col;
+      ctx.fillRect(bx - 6.5, by - 4.5, 13, 9);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 9px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(isEnemyHome ? '×' : '+', bx, by + 0.5);
+      ctx.restore();
+    }
+
+    // Draw capture bases A, B, C
+    for (const b of world.bases) {
+      const pt = toRadar(b.position.x, b.position.z);
+      const bx = Math.max(-r + 10, Math.min(r - 10, pt.x));
+      const by = Math.max(-r + 10, Math.min(r - 10, pt.y));
+      const col = b.contested
+        ? '#d98218'
+        : b.owner === TEAM.BLUE
+        ? '#2563a6'
+        : b.owner === TEAM.RED
+        ? '#c93b32'
+        : '#64748b';
+
+      // Capture radius circle
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, (b.radius / worldRange) * r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      ctx.fillStyle = col;
+      ctx.fillRect(bx - 6, by - 6, 12, 12);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 9px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(b.id, bx, by + 0.5);
+    }
+
+    // Draw all 19 other planes (stealthed enemies are hidden from radar!)
+    for (const a of aircraftList) {
+      if (!a.alive || a === player) continue;
+      if (a.team !== player.team && a.stealthTimer > 0) continue;
+      const pt = toRadar(a.position.x, a.position.z);
+      if (Math.abs(pt.x) > r - 3 || Math.abs(pt.y) > r - 3) continue;
+
+      ctx.fillStyle = a.team === TEAM.BLUE ? '#74c0fc' : '#ff6b6b';
+      if (a.team === TEAM.RED) {
+        ctx.fillRect(pt.x - 2.5, pt.y - 2.5, 5, 5);
+      } else {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Crisp white player chevron at center
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, -6);
+    ctx.lineTo(4.5, 5);
+    ctx.lineTo(0, 2.5);
+    ctx.lineTo(-4.5, 5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+}

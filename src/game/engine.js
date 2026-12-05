@@ -1,0 +1,1174 @@
+import * as THREE from 'three';
+import { CLASS_ORDER, TEAM_ROSTER_CLASSES } from './classes.js';
+import { getTicketBleedRate, TEAM, WORLD } from './constants.js';
+import { World } from './world.js';
+import { VoxelEffects } from './effects.js';
+import { WeaponSystem } from './weapons.js';
+import { Aircraft } from './aircraft.js';
+import { BotAI } from './ai.js';
+import { SoundEngine } from './audio.js';
+import { HUD } from './hud.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+
+const _camTarget = new THREE.Vector3();
+const _camDesiredPos = new THREE.Vector3();
+const _toEnemy = new THREE.Vector3();
+const _toHit = new THREE.Vector3();
+
+export class GameEngine {
+  constructor(container) {
+    this.container = container;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.16;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 1, 7200);
+
+    // Post-processing: HDR scene -> selective bloom (only values above 1.0 glow: fire, tracers,
+    // sun, water glints, nav lights) -> tone mapping + sRGB. MSAA keeps voxel edges crisp.
+    const pr = this.renderer.getPixelRatio();
+    const composerTarget = new THREE.WebGLRenderTarget(
+      window.innerWidth * pr,
+      window.innerHeight * pr,
+      { type: THREE.HalfFloatType, samples: 4 }
+    );
+    this.composer = new EffectComposer(this.renderer, composerTarget);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.62,
+      0.38,
+      1.0
+    );
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
+
+    this.world = new World(this.scene);
+    this.effects = new VoxelEffects(this.scene);
+    this.weapons = new WeaponSystem(this.scene, this.effects);
+    this.ai = new BotAI();
+    this.sound = new SoundEngine();
+
+    this.aircraft = [];
+    this.player = null;
+    this.tickets = { [TEAM.BLUE]: WORLD.START_TICKETS, [TEAM.RED]: WORLD.START_TICKETS };
+    this.bleedingTeam = TEAM.NEUTRAL;
+    this.dominationTeam = TEAM.NEUTRAL;
+    this.dominationTimer = WORLD.TOTAL_DOMINATION_TIME;
+    this.finalPhase = false;
+    this.winReason = 'tickets'; // 'tickets' | 'domination'
+    this.spawnMode = 'carrier'; // 'carrier' | 'baseB'
+    this.matchEnded = false;
+    this.mode = 'menu'; // 'menu' | 'flying' | 'respawn' | 'ended'
+    this.playerKillStreak = 0;
+    this.lastPlayerKillTime = -99;
+
+    // Camera state
+    this.camPos = new THREE.Vector3(-220, 170, 260);
+    this.camLook = new THREE.Vector3(0, 60, 0);
+    this.orbitAngle = 0.6;
+    this.shakeTime = 0;
+    this.shakeIntensity = 0;
+    this.lastDeathPos = new THREE.Vector3(0, 80, 0);
+
+    // Input state (direct mouse aiming: crosshair sits directly at mouse pointer)
+    this.keys = new Set();
+    this.invertY = false;
+    this.mouseDownLeft = false;
+    this.mouseDownRight = false;
+    this.mousePos = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
+    this.mouseNorm = { x: 0, y: 0 };
+    this.aimRayDir = new THREE.Vector3(0, 0, -1);
+    this.aimPoint = new THREE.Vector3(0, 60, -300);
+    this.leadAssistActive = false;
+    this.cloudMist = 0;
+    this.pendingEvade = 0;
+    this.scoreboardOpen = false;
+    this.lockedTarget = null;
+
+    this.hud = new HUD({
+      onDeploy: (classId, spawnMode) => this._deployPlayer(classId, spawnMode),
+      onToggleInvert: () => {
+        this.invertY = !this.invertY;
+        return this.invertY;
+      },
+      onToggleMute: () => this.sound.toggleMute(),
+      onOpenDeployMenu: () => this._openDeployMenu(),
+      onRestartMatch: () => this.resetMatch()
+    });
+
+    this._createSquadrons();
+    this._bindInput();
+    this.resetMatch(true);
+
+    this.lastFrameTime = performance.now();
+    this._raf = requestAnimationFrame((t) => this._loop(t));
+  }
+
+  _createSquadrons() {
+    let uid = 1;
+
+    // Blue Team: slot 0 is Player, slots 1..9 are allied bots
+    for (let i = 0; i < WORLD.TEAM_SIZE; i++) {
+      const isPlayer = i === 0;
+      const callsign = isPlayer ? 'TÚ' : `AZ-${String(i + 1).padStart(2, '0')}`;
+      const plane = new Aircraft({
+        id: uid++,
+        callsign,
+        team: TEAM.BLUE,
+        classId: TEAM_ROSTER_CLASSES[i % TEAM_ROSTER_CLASSES.length],
+        isPlayer,
+        slotIndex: i,
+        scene: this.scene
+      });
+      this.aircraft.push(plane);
+      if (isPlayer) this.player = plane;
+    }
+
+    // Red Team: 10 enemy bots
+    for (let i = 0; i < WORLD.TEAM_SIZE; i++) {
+      const callsign = `RJ-${String(i + 1).padStart(2, '0')}`;
+      const plane = new Aircraft({
+        id: uid++,
+        callsign,
+        team: TEAM.RED,
+        classId: TEAM_ROSTER_CLASSES[i % TEAM_ROSTER_CLASSES.length],
+        isPlayer: false,
+        slotIndex: i,
+        scene: this.scene
+      });
+      this.aircraft.push(plane);
+    }
+  }
+
+  resetMatch(initial = false) {
+    this.tickets[TEAM.BLUE] = WORLD.START_TICKETS;
+    this.tickets[TEAM.RED] = WORLD.START_TICKETS;
+    this.bleedingTeam = TEAM.NEUTRAL;
+    this.dominationTeam = TEAM.NEUTRAL;
+    this.dominationTimer = WORLD.TOTAL_DOMINATION_TIME;
+    this.finalPhase = false;
+    this.winReason = 'tickets';
+    this.spawnMode = 'carrier';
+    this.matchEnded = false;
+    this.lockedTarget = null;
+    this.playerKillStreak = 0;
+    this.lastPlayerKillTime = -99;
+    this.world.resetBases();
+    this.weapons.clear();
+    this.effects.clear();
+    this.hud.hideMatchEnd();
+
+    for (const a of this.aircraft) {
+      a.kills = 0;
+      a.deaths = 0;
+      a.captures = 0;
+      a.turretsDestroyed = 0;
+      if (a.isPlayer) {
+        a.hideForMenu();
+      } else {
+        a.spawn(this.world, 'carrier');
+      }
+    }
+
+    this.mode = 'menu';
+    document.body.classList.remove('is-flying');
+    this.hud.showDeployOverlay('start', 0, false);
+    if (!initial) {
+      this.sound.unlock();
+    }
+  }
+
+  _deployPlayer(classId, requestedSpawnMode = 'carrier') {
+    if (this.matchEnded) return;
+    if (this.mode === 'respawn' && this.player.respawnTimer > 0) return;
+
+    this.sound.unlock();
+    const wasAlive = this.player.alive;
+    const classChanged = this.player.classId !== classId;
+    const effectiveSpawn =
+      requestedSpawnMode === 'baseB' && this.world.canForwardSpawn(TEAM.BLUE)
+        ? 'baseB'
+        : 'carrier';
+    this.spawnMode = effectiveSpawn;
+
+    if (!wasAlive || classChanged) {
+      this.player.setClass(classId);
+      this.player.spawn(this.world, effectiveSpawn);
+      // Place chase camera immediately behind player to avoid jump
+      this.camPos
+        .copy(this.player.position)
+        .addScaledVector(this.player.forward, -22)
+        .add(new THREE.Vector3(0, 6.2, 0));
+      this.camLook.copy(this.camPos).addScaledVector(this.player.forward, 340);
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+      this.camera.updateMatrixWorld();
+      if (this.world.skyDome) {
+        this.world.skyDome.position.set(this.camPos.x, 0, this.camPos.z);
+      }
+    }
+
+    this.mode = 'flying';
+    document.body.classList.add('is-flying');
+    this.mousePos.x = window.innerWidth * 0.5;
+    this.mousePos.y = window.innerHeight * 0.5;
+    this.mouseNorm.x = 0;
+    this.mouseNorm.y = 0;
+    this.hud.hideDeployOverlay();
+  }
+
+  _openDeployMenu() {
+    if (this.matchEnded) return;
+    if (this.mode === 'flying') {
+      this.mode = 'menu';
+      document.body.classList.remove('is-flying');
+      this.mouseDownLeft = false;
+      this.mouseDownRight = false;
+      this.hud.showDeployOverlay('pause', 0, this.world.canForwardSpawn(TEAM.BLUE));
+    } else if (this.mode === 'menu' && this.player.alive) {
+      this._deployPlayer(this.hud.selectedClassId, this.hud.selectedSpawnMode);
+    }
+  }
+
+  _bindInput() {
+    window.addEventListener('resize', () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.composer.setSize(window.innerWidth, window.innerHeight);
+      this.hud.resize();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        this.scoreboardOpen = true;
+        this.hud.setScoreboardVisible(true, this.aircraft);
+        return;
+      }
+
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        this._openDeployMenu();
+        return;
+      }
+
+      if (e.code === 'KeyI') {
+        this.invertY = !this.invertY;
+        this.hud.setInvertLabel(this.invertY);
+        this.hud.showToast(this.invertY ? 'EJE Y: INVERTIDO' : 'EJE Y: NORMAL', 1.4);
+        return;
+      }
+
+      if (e.code === 'KeyM') {
+        const muted = this.sound.toggleMute();
+        this.hud.setMuteLabel(muted);
+        return;
+      }
+
+      // Quick class selection while in deploy / respawn menu
+      if (this.mode === 'menu' || this.mode === 'respawn') {
+        if (e.code === 'ArrowLeft') this.hud.stepClass(-1);
+        if (e.code === 'ArrowRight') this.hud.stepClass(1);
+        if (e.code.startsWith('Digit')) {
+          const idx = Number(e.code.slice(5)) - 1;
+          if (idx >= 0 && idx < CLASS_ORDER.length) {
+            this.hud.selectClass(CLASS_ORDER[idx]);
+          }
+        }
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          this._deployPlayer(this.hud.selectedClassId, this.hud.selectedSpawnMode);
+        }
+        return;
+      }
+
+      if (e.code === 'KeyQ') this.pendingEvade = -1;
+      if (e.code === 'KeyE') this.pendingEvade = 1;
+
+      this.keys.add(e.code);
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Tab') {
+        this.scoreboardOpen = false;
+        this.hud.setScoreboardVisible(false, this.aircraft);
+        return;
+      }
+      this.keys.delete(e.code);
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      this.mousePos.x = e.clientX;
+      this.mousePos.y = e.clientY;
+    });
+
+    window.addEventListener('mouseleave', () => {
+      this.mousePos.x = window.innerWidth * 0.5;
+      this.mousePos.y = window.innerHeight * 0.5;
+      this.mouseNorm.x = 0;
+      this.mouseNorm.y = 0;
+      this.mouseDownLeft = false;
+      this.mouseDownRight = false;
+    });
+
+    window.addEventListener('mousedown', (e) => {
+      if (this.mode !== 'flying') return;
+      if (e.target.closest('button')) return;
+      this.sound.unlock();
+      if (e.button === 0) this.mouseDownLeft = true;
+      if (e.button === 2) this.mouseDownRight = true;
+    });
+
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.mouseDownLeft = false;
+      if (e.button === 2) this.mouseDownRight = false;
+    });
+
+    window.addEventListener('contextmenu', (e) => {
+      if (this.mode === 'flying') e.preventDefault();
+    });
+  }
+
+  _updateMouseAimRay() {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    const ndcX = (this.mousePos.x / w) * 2 - 1;
+    const ndcY = -(this.mousePos.y / h) * 2 + 1;
+    this.mouseNorm.x = ndcX;
+    this.mouseNorm.y = ndcY;
+
+    this.aimRayDir.set(ndcX, ndcY, 0.5);
+    this.aimRayDir.unproject(this.camera);
+    this.aimRayDir.sub(this.camera.position).normalize();
+
+    // Smart ballistic lead-pip convergence assist when crosshair hovers near locked target's lead circle!
+    this.leadAssistActive = false;
+    if (this.lockedTarget && this.lockedTarget.alive) {
+      const dist = this.player.position.distanceTo(this.lockedTarget.position);
+      const tHit = dist / this.player.def.primary.speed;
+      const leadWorld = _toEnemy
+        .copy(this.lockedTarget.position)
+        .addScaledVector(this.lockedTarget.velocity, tHit);
+      const leadProj = leadWorld.clone().project(this.camera);
+      if (leadProj.z < 1) {
+        const lx = (leadProj.x * 0.5 + 0.5) * w;
+        const ly = (-leadProj.y * 0.5 + 0.5) * h;
+        const pxDist = Math.hypot(lx - this.mousePos.x, ly - this.mousePos.y);
+        if (pxDist < 36) {
+          this.aimPoint.copy(leadWorld);
+          this.leadAssistActive = true;
+          return;
+        }
+      }
+      const convergeDist = THREE.MathUtils.clamp(dist, 60, 540);
+      this.aimPoint.copy(this.camera.position).addScaledVector(this.aimRayDir, convergeDist);
+      return;
+    }
+
+    this.aimPoint.copy(this.camera.position).addScaledVector(this.aimRayDir, 360);
+  }
+
+  _applyPlayerInput() {
+    const ctrl = this.player.controls;
+    this._updateMouseAimRay();
+
+    // Silky, progressive mouse steering (softer curve on left/right turns for graceful control!)
+    const shapeAxis = (v, exp) => {
+      const dead = 0.04;
+      const av = Math.abs(v);
+      if (av <= dead) return 0;
+      const scaled = THREE.MathUtils.clamp((av - dead) / (0.86 - dead), 0, 1);
+      return Math.sign(v) * Math.pow(scaled, exp);
+    };
+
+    let yaw = -shapeAxis(this.mouseNorm.x, 1.65);
+    let pitch = shapeAxis(this.mouseNorm.y, 1.38) * (this.invertY ? -1 : 1);
+
+    // Optional arrow key steering support
+    if (this.keys.has('ArrowLeft')) yaw = 1;
+    if (this.keys.has('ArrowRight')) yaw = -1;
+    if (this.keys.has('ArrowUp')) pitch = this.invertY ? -1 : 1;
+    if (this.keys.has('ArrowDown')) pitch = this.invertY ? 1 : -1;
+
+    let roll = 0;
+    if (this.keys.has('KeyA')) roll += 1;
+    if (this.keys.has('KeyD')) roll -= 1;
+
+    let throttle = 0;
+    if (this.keys.has('KeyW')) throttle += 1;
+    if (this.keys.has('KeyS')) throttle -= 1;
+
+    ctrl.yaw = THREE.MathUtils.clamp(yaw, -1, 1);
+    ctrl.pitch = THREE.MathUtils.clamp(pitch, -1, 1);
+    ctrl.roll = roll;
+    ctrl.throttle = throttle;
+    ctrl.boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    ctrl.firePrimary = this.mouseDownLeft || this.keys.has('Space');
+    ctrl.fireSecondary = this.mouseDownRight || this.keys.has('KeyF');
+    ctrl.evade = this.pendingEvade;
+    this.pendingEvade = 0;
+  }
+
+  _findLockedTarget() {
+    if (!this.player.alive) return null;
+    const perks = this.world.getTeamPerks(this.player.team);
+    const maxDist = perks.radar ? 690 : 560;
+    const minDot = perks.radar ? 0.84 : 0.88;
+
+    let best = null;
+    let bestScore = Infinity;
+
+    for (const a of this.aircraft) {
+      if (!a.alive || a.team === this.player.team || a.stealthTimer > 0) continue;
+      _toEnemy.copy(a.position).sub(this.camera.position);
+      const dist = _toEnemy.length();
+      if (dist > maxDist || dist < 14) continue;
+      _toEnemy.divideScalar(dist);
+      const dot = this.aimRayDir.dot(_toEnemy);
+      if (dot < minDot) continue;
+      const score = (1 - dot) * 520 + dist * 0.35;
+      if (score < bestScore) {
+        bestScore = score;
+        best = a;
+      }
+    }
+    return best;
+  }
+
+  _drainTickets(teamId, amount) {
+    if (this.matchEnded || (teamId !== TEAM.BLUE && teamId !== TEAM.RED)) return;
+    this.tickets[teamId] = Math.max(0, this.tickets[teamId] - amount);
+  }
+
+  _finishMatch(winnerTeam, reason = 'tickets') {
+    if (this.matchEnded) return;
+    this.matchEnded = true;
+    this.winReason = reason;
+    this.mode = 'ended';
+    document.body.classList.remove('is-flying');
+    this.hud.showMatchEnd(winnerTeam, this.tickets, this.player, reason);
+  }
+
+  _handleCarrierEvent(carrier, eventType, teamId, prevOwner, extra) {
+    if (eventType === 'tick') {
+      if (
+        this.player.alive &&
+        teamId === TEAM.BLUE &&
+        carrier.hasAircraftPresence(this.player.id).active
+      ) {
+        this.sound.playCaptureTick(extra);
+      }
+      return;
+    }
+
+    if (eventType === 'flyby') {
+      if (extra?.source?.isPlayer && teamId === TEAM.BLUE) {
+        this.sound.playCaptureTick(3);
+        this.hud.pushBaseEventFeedback(
+          `PASADA ${carrier.name.toUpperCase()}`,
+          `+${Math.round((extra.delta || 0.22) * 100)}% CAPTURA`,
+          'base'
+        );
+      }
+      return;
+    }
+
+    if (eventType === 'neutralized') {
+      if (prevOwner === TEAM.BLUE) {
+        this.hud.showToast(`${carrier.name.toUpperCase()} NEUTRALIZADO · RECARGA PERDIDA`, 2.2);
+      } else if (this.player.alive && carrier.hasAircraftPresence(this.player.id).active) {
+        this.hud.pushBaseEventFeedback(
+          `${carrier.name.toUpperCase()} NEUTRALIZADO`,
+          'SIGUE PARA CAPTURAR RECARGA',
+          'base'
+        );
+      }
+      return;
+    }
+
+    if (eventType === 'captured') {
+      const enemyTeam = teamId === TEAM.BLUE ? TEAM.RED : TEAM.BLUE;
+      this._drainTickets(enemyTeam, WORLD.CARRIER_CAPTURE_TICKET_LOSS);
+      const friendly = teamId === TEAM.BLUE;
+      this.sound.playBaseEvent(friendly);
+
+      if (friendly) {
+        if (this.player.alive && carrier.hasAircraftPresence(this.player.id).active) {
+          this.hud.pushBaseEventFeedback(
+            `${carrier.name.toUpperCase()} CAPTURADO`,
+            'NUEVO PUNTO DE RECARGA Y VIDA ACTIVO',
+            'base'
+          );
+        } else {
+          this.hud.showToast(
+            `AZUL CAPTURÓ ${carrier.name.toUpperCase()} · NUEVO PUNTO DE RECARGA`,
+            2.4
+          );
+        }
+      } else {
+        this.hud.showToast(`ROJO CAPTURÓ ${carrier.name.toUpperCase()}`, 2.2);
+      }
+    }
+  }
+
+  _handleBaseEvent(base, eventType, teamId, prevOwner, extra) {
+    if (eventType === 'tick') {
+      if (
+        this.player.alive &&
+        teamId === TEAM.BLUE &&
+        base.hasAircraftPresence(this.player.id).active
+      ) {
+        this.sound.playCaptureTick(extra);
+      }
+      return;
+    }
+
+    if (eventType === 'impulse') {
+      if (extra?.source?.isPlayer && teamId === TEAM.BLUE) {
+        const pct = Math.max(1, Math.round(extra.delta * 100));
+        if (extra.reason === 'flyby') {
+          this.sound.playCaptureTick(3);
+          this.hud.pushBaseEventFeedback(`PASADA BASE ${base.id}`, `+${pct}% CAPTURA`, 'base');
+        } else if (extra.reason === 'kill') {
+          this.sound.playCaptureTick(2);
+          this.hud.pushBaseEventFeedback(`DOMINIO BASE ${base.id}`, `+${pct}% POR DERRIBO`, 'base');
+        }
+      }
+      return;
+    }
+
+    if (eventType === 'neutralized') {
+      this._drainTickets(prevOwner, WORLD.NEUTRALIZE_TICKET_LOSS);
+      if (prevOwner === TEAM.BLUE) {
+        this.hud.showToast(`BASE ${base.id} NEUTRALIZADA · PERDIMOS ${base.perk.short}`, 2.1);
+      } else if (this.player.alive) {
+        const dx = this.player.position.x - base.position.x;
+        const dz = this.player.position.z - base.position.z;
+        const nearBase =
+          base.hasAircraftPresence(this.player.id).active ||
+          dx * dx + dz * dz <= WORLD.BASE_KILL_CAPTURE_RADIUS * WORLD.BASE_KILL_CAPTURE_RADIUS;
+        if (nearBase) {
+          this.hud.pushBaseEventFeedback(
+            `BASE ${base.id} NEUTRALIZADA`,
+            `-${WORLD.NEUTRALIZE_TICKET_LOSS} TICKETS RIVAL`,
+            'base'
+          );
+        }
+      }
+      return;
+    }
+
+    if (eventType === 'captured') {
+      const enemyTeam = teamId === TEAM.BLUE ? TEAM.RED : TEAM.BLUE;
+      this._drainTickets(enemyTeam, WORLD.CAPTURE_TICKET_LOSS);
+      const friendly = teamId === TEAM.BLUE;
+      this.sound.playBaseEvent(friendly);
+
+      if (friendly && this.player.alive) {
+        const dx = this.player.position.x - base.position.x;
+        const dz = this.player.position.z - base.position.z;
+        const nearBase =
+          base.hasAircraftPresence(this.player.id).active ||
+          dx * dx + dz * dz <= WORLD.BASE_KILL_CAPTURE_RADIUS * WORLD.BASE_KILL_CAPTURE_RADIUS;
+        if (nearBase) {
+          this.hud.pushBaseCaptureFeedback(
+            base.id,
+            base.name,
+            WORLD.CAPTURE_TICKET_LOSS,
+            base.perk.short
+          );
+        } else {
+          this.hud.showToast(
+            `AZUL CAPTURÓ ${base.id} (${base.perk.short} ACTIVO) · -${WORLD.CAPTURE_TICKET_LOSS} RIVAL`,
+            2.4
+          );
+        }
+      } else {
+        this.hud.showToast(`ROJO CAPTURÓ BASE ${base.id} (${base.name.toUpperCase()})`, 2.2);
+      }
+    }
+  }
+
+  _handleStructureDamage(attacker, base, damage) {
+    const prevOwner = base.owner;
+    const destroyed = base.damageTurret(damage, this.effects);
+    if (attacker && attacker.isPlayer) {
+      this.hud.triggerHitmarker(destroyed);
+      this.sound.playHit(destroyed, 1);
+    }
+    if (destroyed) {
+      const listenerPos = this.player.alive ? this.player.position : this.camPos;
+      this.sound.playExplosion(base.turretWorldPos.distanceTo(listenerPos));
+      if (attacker && !attacker.isTurret) {
+        attacker.turretsDestroyed = (attacker.turretsDestroyed || 0) + 1;
+      }
+
+      const attackerTeam =
+        attacker && !attacker.isTurret
+          ? attacker.team
+          : prevOwner === TEAM.BLUE
+            ? TEAM.RED
+            : TEAM.BLUE;
+
+      if (attacker && attacker.isPlayer) {
+        const shockPct = Math.round(WORLD.BASE_TURRET_CAPTURE_SHOCK * 100);
+        this.hud.pushBaseEventFeedback(
+          `AA BASE ${base.id} DESTRUIDA`,
+          `-${shockPct}% CONTROL + CAPTURA x1.35`,
+          'turret'
+        );
+      }
+
+      base.applyCaptureImpulse(
+        attackerTeam,
+        WORLD.BASE_TURRET_CAPTURE_SHOCK,
+        attacker,
+        'turret',
+        (b, evt, t, po, ex) => this._handleBaseEvent(b, evt, t, po, ex),
+        this.effects
+      );
+    }
+  }
+
+  _handleDamage(attacker, victim, damage, hitPos) {
+    const now = performance.now() * 0.001;
+    const respawnDelay = this.finalPhase ? WORLD.FINAL_PHASE_RESPAWN_TIME : WORLD.RESPAWN_TIME;
+    const destroyed = victim.takeDamage(damage, attacker, now, respawnDelay);
+
+    if (attacker && attacker.isPlayer) {
+      if (destroyed) {
+        if (now - this.lastPlayerKillTime < 9.0) {
+          this.playerKillStreak += 1;
+        } else {
+          this.playerKillStreak = 1;
+        }
+        this.lastPlayerKillTime = now;
+      }
+      this.hud.triggerHitmarker(destroyed);
+      this.sound.playHit(destroyed, this.playerKillStreak);
+    }
+
+    if (victim.isPlayer) {
+      // Compute directional hit angle relative to player heading (safe for AA turrets & flak!)
+      const sourcePos = attacker && attacker.position ? attacker.position : hitPos;
+      if (sourcePos && Number.isFinite(sourcePos.x)) {
+        _toHit.copy(sourcePos).sub(this.player.position);
+        const localRight = _toHit.dot(this.player.right);
+        const localFwd = _toHit.dot(this.player.forward);
+        const angle = Math.atan2(-localFwd, localRight);
+        this.hud.triggerDamageIndicator(angle);
+      }
+      this.sound.playIncomingHit();
+      this.shakeTime = 0.15;
+      this.shakeIntensity = 0.85;
+    }
+
+    if (destroyed) {
+      this._handleAircraftDestroyed(victim, attacker);
+    }
+  }
+
+  _handleAircraftDestroyed(victim, attacker) {
+    const scale = victim.classId === 'artillado' ? 1.3 : 1.0;
+    this.effects.spawnExplosion(
+      victim.position,
+      victim.visual.debrisColors,
+      scale,
+      victim.velocity
+    );
+
+    const listenerPos = this.player.alive ? this.player.position : this.camPos;
+    this.sound.playExplosion(victim.position.distanceTo(listenerPos));
+
+    if (attacker && attacker !== victim && attacker.team !== victim.team) {
+      attacker.kills += 1;
+      if (!this.matchEnded && !attacker.isTurret) {
+        this._drainTickets(victim.team, WORLD.KILL_TICKET_LOSS);
+      }
+      if (attacker.isPlayer) {
+        const dist = Math.round(this.player.position.distanceTo(victim.position));
+        this.hud.pushElimination({
+          callsign: victim.callsign,
+          className: victim.def.name,
+          distance: dist,
+          points: WORLD.KILL_TICKET_LOSS,
+          streak: this.playerKillStreak
+        });
+        this.shakeTime = 0.16;
+        this.shakeIntensity = 0.72;
+      }
+
+      // Asalto passive ("Frenesí de Combate"): kills cut missile cooldown & refill boost!
+      if (!attacker.isTurret && attacker.def?.killReset) {
+        const kr = attacker.def.killReset;
+        attacker.secondaryCooldown = Math.max(0, attacker.secondaryCooldown - kr.cooldownReduce);
+        attacker.boostEnergy = Math.min(1, attacker.boostEnergy + kr.boostGain);
+        if (attacker.isPlayer) {
+          this.hud.pushBaseEventFeedback(
+            'FRENESÍ DE COMBATE',
+            `MISILES -${kr.cooldownReduce}s · +${Math.round(kr.boostGain * 100)}% IMPULSO`,
+            'base'
+          );
+        }
+      }
+
+      // Air superiority capture impulse: shooting down an enemy near a base pushes capture!
+      if (!this.matchEnded && !attacker.isTurret) {
+        const maxR2 = WORLD.BASE_KILL_CAPTURE_RADIUS * WORLD.BASE_KILL_CAPTURE_RADIUS;
+        let nearestBase = null;
+        let bestDistSq = maxR2;
+        for (const b of this.world.bases) {
+          const dx = victim.position.x - b.position.x;
+          const dz = victim.position.z - b.position.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq <= bestDistSq) {
+            bestDistSq = dSq;
+            nearestBase = b;
+          }
+        }
+        if (nearestBase) {
+          nearestBase.applyCaptureImpulse(
+            attacker.team,
+            WORLD.BASE_KILL_CAPTURE_BONUS,
+            attacker,
+            'kill',
+            (b, evt, t, po, ex) => this._handleBaseEvent(b, evt, t, po, ex),
+            this.effects
+          );
+        }
+      }
+    }
+
+    this.hud.pushKillfeed(attacker, victim);
+
+    if (victim.isPlayer) {
+      this.lastDeathPos.copy(victim.position);
+      // Kill-cam: remember who shot us down so the spectator camera can follow them
+      this.killer = attacker && attacker !== victim && attacker.position ? attacker : null;
+      this.killcamTime = 0;
+      this.killcamFocus = victim.position.clone();
+      this.shakeTime = 0.35;
+      this.shakeIntensity = 2.2;
+      this.mode = 'respawn';
+      document.body.classList.remove('is-flying');
+      this.mouseDownLeft = false;
+      this.mouseDownRight = false;
+      this.hud.showDeployOverlay('respawn', victim.respawnTimer, this.world.canForwardSpawn(TEAM.BLUE));
+    }
+  }
+
+  _updateCamera(dt) {
+    if (this.mode === 'flying' && this.player.alive) {
+      const p = this.player;
+      // Smooth dynamic chase camera behind & slightly above plane, looking strictly parallel to flight vector
+      const distBack = p.classId === 'artillado' ? 26 : 21;
+      const heightUp = p.classId === 'artillado' ? 7.2 : 5.8;
+
+      _camDesiredPos
+        .copy(p.position)
+        .addScaledVector(p.forward, -distBack);
+      _camDesiredPos.y += heightUp;
+      _camDesiredPos.y = Math.max(4, _camDesiredPos.y);
+
+      this.camPos.lerp(_camDesiredPos, Math.min(1, dt * 13.5));
+
+      _camTarget
+        .copy(this.camPos)
+        .addScaledVector(p.forward, 340)
+        .addScaledVector(p.right, this.mouseNorm.x * 26)
+        .addScaledVector(p.up, this.mouseNorm.y * 16);
+      this.camLook.lerp(_camTarget, Math.min(1, dt * 17));
+
+      // Subtle dynamic FOV response to S (brake), cruise, W (accelerate), and Shift (boost)
+      const thr = p.controls.throttle;
+      const targetFov =
+        p.boosting || p.dashTimer > 0 ? 74 : thr > 0.1 ? 66 : thr < -0.1 ? 58 : 62;
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
+      this.camera.updateProjectionMatrix();
+
+      this.camera.position.copy(this.camPos);
+      if (this.shakeTime > 0) {
+        this.shakeTime -= dt;
+        const s = this.shakeIntensity * (this.shakeTime / 0.35);
+        this.camera.position.x += (Math.random() - 0.5) * s;
+        this.camera.position.y += (Math.random() - 0.5) * s;
+      }
+      this.camera.lookAt(this.camLook);
+    } else {
+      // Kill-cam: after a short beat on your wreck, swing over and chase the plane that killed you
+      if (this.mode === 'respawn' && this.killer) {
+        this.killcamTime += dt;
+        const k = this.killer;
+        const isPlane = !k.isTurret && k.forward;
+        if (this.killcamTime > 0.7 && (k.alive || k.isTurret)) {
+          if (isPlane) {
+            // Over-the-shoulder chase: look slightly ahead of the killer so they stay centered
+            this.killcamFocus.copy(k.position).addScaledVector(k.forward, 18);
+            _camDesiredPos
+              .copy(k.position)
+              .addScaledVector(k.forward, -28)
+              .addScaledVector(k.right, 8);
+            _camDesiredPos.y += 9;
+          } else {
+            this.killcamFocus.copy(k.position);
+            this.orbitAngle += dt * 0.35;
+            _camDesiredPos.set(
+              k.position.x + Math.cos(this.orbitAngle) * 55,
+              k.position.y + 28,
+              k.position.z + Math.sin(this.orbitAngle) * 55
+            );
+          }
+          _camDesiredPos.y = Math.max(8, _camDesiredPos.y);
+          // Quick swoop to the killer, then a tight follow
+          const follow = this.killcamTime < 1.4 ? 3.5 : 9;
+          this.camPos.lerp(_camDesiredPos, Math.min(1, dt * follow));
+          this.camLook.lerp(this.killcamFocus, Math.min(1, dt * (this.killcamTime < 1.4 ? 5 : 12)));
+        } else {
+          // Hold on the wreck first (or if the killer has already gone down)
+          _camDesiredPos.set(
+            this.lastDeathPos.x + Math.cos(this.orbitAngle) * 70,
+            Math.max(30, this.lastDeathPos.y + 30),
+            this.lastDeathPos.z + Math.sin(this.orbitAngle) * 70
+          );
+          this.orbitAngle += dt * 0.15;
+          this.camPos.lerp(_camDesiredPos, Math.min(1, dt * 2));
+          this.camLook.lerp(this.killcamFocus, Math.min(1, dt * 4));
+        }
+        this.camera.fov += (60 - this.camera.fov) * Math.min(1, dt * 4);
+        this.camera.updateProjectionMatrix();
+        this.camera.position.copy(this.camPos);
+        this.camera.lookAt(this.camLook);
+        if (this.world.skyDome) {
+          this.world.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
+        }
+        return;
+      }
+
+      // Live scenic orbital spectator camera below the cloud deck over the ongoing 10v10 battle!
+      this.orbitAngle += dt * 0.11;
+      const focus = this.mode === 'respawn' ? this.lastDeathPos : new THREE.Vector3(0, 52, 0);
+      const radius = this.mode === 'respawn' ? 110 : 300;
+      const elev = this.mode === 'respawn' ? 52 : 108;
+
+      _camDesiredPos.set(
+        focus.x + Math.cos(this.orbitAngle) * radius,
+        Math.max(36, focus.y + elev),
+        focus.z + Math.sin(this.orbitAngle) * radius
+      );
+      this.camPos.lerp(_camDesiredPos, Math.min(1, dt * 2.5));
+      this.camLook.lerp(focus, Math.min(1, dt * 3));
+
+      this.camera.fov += (58 - this.camera.fov) * Math.min(1, dt * 4);
+      this.camera.updateProjectionMatrix();
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+    }
+    if (this.world.skyDome) {
+      this.world.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
+    }
+  }
+
+  _loop(now) {
+    const dt = Math.max(0, Math.min(0.05, (now - this.lastFrameTime) / 1000));
+    this.lastFrameTime = now;
+
+    // 1. Player or Bot Controls
+    if (this.mode === 'flying' && this.player.alive) {
+      this._applyPlayerInput();
+      this.lockedTarget = this._findLockedTarget();
+    } else {
+      this.lockedTarget = null;
+      if (this.player.alive) {
+        // Hold safe level cruise while player inspects class menu
+        const c = this.player.controls;
+        c.yaw = 0;
+        c.pitch = this.player.position.y < 75 ? 0.35 : -this.player.pitch * 0.8;
+        c.roll = 0;
+        c.throttle = 0;
+        c.boost = false;
+        c.firePrimary = false;
+        c.fireSecondary = false;
+        c.evade = 0;
+      }
+    }
+
+    this.ai.updateAll(dt, this.aircraft, this.world, this.dominationTeam);
+
+    // 2. Update all 20 aircraft
+    for (const a of this.aircraft) {
+      if (!a.alive) {
+        if (!a.isPlayer && a.respawnTimer <= 0 && !this.matchEnded) {
+          const useForward = this.world.canForwardSpawn(a.team) && Math.random() < 0.45;
+          a.spawn(this.world, useForward ? 'baseB' : 'carrier');
+        } else if (a.respawnTimer > 0) {
+          a.respawnTimer = Math.max(0, a.respawnTimer - dt);
+        }
+        continue;
+      }
+
+      const targetForPlane = a.isPlayer ? this.lockedTarget : a.aiState.target;
+      a.update(dt, {
+        world: this.world,
+        weapons: this.weapons,
+        effects: this.effects,
+        aircraftList: this.aircraft,
+        lockedTarget: targetForPlane,
+        aimPoint: a.isPlayer ? this.aimPoint : null,
+        onSecondaryUsed: (kind, plane, meta) => {
+          if (plane.isPlayer) {
+            if (kind === 'primary') {
+              this.sound.playShot(plane.classId);
+            } else {
+              this.sound.playSecondary(kind);
+            }
+
+            if (kind === 'drones' && meta) {
+              this.hud.pushBaseEventFeedback(
+                `ESCUADRÓN DE ${meta.count} DRONES`,
+                'DISPARA PARA DESIGNAR OBJETIVO',
+                'base'
+              );
+            }
+          }
+        },
+        onDamage: (attacker, victim, dmg, pos) => {
+          this._handleDamage(attacker, victim, dmg, pos);
+        },
+        onStructureDamage: (attacker, base, dmg, pos) => {
+          this._handleStructureDamage(attacker, base, dmg, pos);
+        },
+        onEmpHit: (attacker, victim, dmg, pos) => {
+          this._handleDamage(attacker, victim, dmg, pos);
+        },
+        onResupplyEvent: (evt, plane) => {
+          if (!plane.isPlayer) return;
+          if (evt === 'ready') {
+            this.sound.playSecondary('repair');
+            this.hud.showToast('AVIÓN REPARADO Y REARMADO · DESPEGANDO', 2.0);
+          } else if (evt === 'abort') {
+            this.hud.showToast('DESPEGUE ANTICIPADO', 1.4);
+          }
+        },
+        onCrash: (plane) => {
+          const nowSec = performance.now() * 0.001;
+          const credit =
+            plane.lastAttacker && nowSec - plane.lastHitTime < 6
+              ? plane.lastAttacker
+              : null;
+          const respawnDelay = this.finalPhase ? WORLD.FINAL_PHASE_RESPAWN_TIME : WORLD.RESPAWN_TIME;
+          const destroyed = plane.takeDamage(9999, credit, nowSec, respawnDelay);
+          if (destroyed) {
+            if (credit && credit.isPlayer) {
+              this.playerKillStreak =
+                nowSec - this.lastPlayerKillTime < 9.0 ? this.playerKillStreak + 1 : 1;
+              this.lastPlayerKillTime = nowSec;
+              this.hud.triggerHitmarker(true);
+              this.sound.playHit(true, this.playerKillStreak);
+            }
+            this._handleAircraftDestroyed(plane, credit);
+          }
+        }
+      });
+
+      // Anti-camp flak deterrence if an aircraft lingers inside the enemy protected spawn/supply bubble
+      if (a.alive && a.inEnemyRestricted && a.restrictedTimer > 1.8) {
+        a.restrictedTimer -= 0.55;
+        const enemyTeam = a.team === TEAM.BLUE ? TEAM.RED : TEAM.BLUE;
+        const enemySupply = this.world.getEnemySupplyZone(a.team, a.position);
+        const flakOwner = {
+          isPlayer: false,
+          isTurret: true,
+          team: enemyTeam,
+          callsign: enemyTeam === TEAM.BLUE ? 'AA AZUL' : 'AA ROJO',
+          position: enemySupply ? enemySupply.position.clone() : a.position.clone(),
+          kills: 0,
+          def: { name: 'Antiaérea' }
+        };
+        this.effects.spawnHitSparks(a.position);
+        this._handleDamage(flakOwner, a, 12, a.position);
+      }
+    }
+
+    // Update respawn UI countdown
+    if (this.mode === 'respawn' && !this.matchEnded) {
+      this.hud.showDeployOverlay(
+        'respawn',
+        this.player.respawnTimer,
+        this.world.canForwardSpawn(TEAM.BLUE)
+      );
+    }
+
+    // 3. Update projectiles & hit detection (aircraft + enemy base AA turrets)
+    this.weapons.update(
+      dt,
+      this.aircraft,
+      this.world,
+      (attacker, victim, dmg, pos) => {
+        this._handleDamage(attacker, victim, dmg, pos);
+      },
+      (attacker, base, dmg, pos) => {
+        this._handleStructureDamage(attacker, base, dmg, pos);
+      }
+    );
+
+    // 4. Update bases, capturable carriers, ocean & Conquest ticket bleed + Total Domination
+    this.world.update(
+      dt,
+      this.aircraft,
+      (base, eventType, teamId, prevOwner, extra) => {
+        this._handleBaseEvent(base, eventType, teamId, prevOwner, extra);
+      },
+      this.camera.position,
+      this.weapons,
+      this.effects,
+      (carrier, eventType, teamId, prevOwner, extra) => {
+        this._handleCarrierEvent(carrier, eventType, teamId, prevOwner, extra);
+      }
+    );
+
+    if (!this.matchEnded) {
+      let blueBases = 0;
+      let redBases = 0;
+      for (const b of this.world.bases) {
+        if (b.owner === TEAM.BLUE) blueBases++;
+        else if (b.owner === TEAM.RED) redBases++;
+      }
+
+      const perksBlue = this.world.getTeamPerks(TEAM.BLUE);
+      const perksRed = this.world.getTeamPerks(TEAM.RED);
+
+      // Conquest majority bleed (only team holding MORE bases drains the opponent!)
+      if (blueBases > redBases) {
+        const rate =
+          getTicketBleedRate(blueBases, redBases) +
+          (perksBlue.fortress ? WORLD.FORTRESS_BONUS_BLEED : 0);
+        this._drainTickets(TEAM.RED, rate * dt);
+        this.bleedingTeam = TEAM.RED;
+      } else if (redBases > blueBases) {
+        const rate =
+          getTicketBleedRate(redBases, blueBases) +
+          (perksRed.fortress ? WORLD.FORTRESS_BONUS_BLEED : 0);
+        this._drainTickets(TEAM.BLUE, rate * dt);
+        this.bleedingTeam = TEAM.BLUE;
+      } else {
+        this.bleedingTeam = TEAM.NEUTRAL;
+      }
+
+      // 15-second Total Domination lockout when holding ALL bases simultaneously
+      const totalBases = this.world.bases.length;
+      const holder =
+        blueBases === totalBases ? TEAM.BLUE : redBases === totalBases ? TEAM.RED : TEAM.NEUTRAL;
+      if (holder !== TEAM.NEUTRAL) {
+        if (this.dominationTeam !== holder) {
+          this.dominationTeam = holder;
+          this.dominationTimer = WORLD.TOTAL_DOMINATION_TIME;
+          this.sound.playTacticalAlert(holder === TEAM.RED);
+          this.hud.showToast(
+            holder === TEAM.BLUE
+              ? `DOMINIO TOTAL AZUL · MANTÉN ${WORLD.TOTAL_DOMINATION_TIME}s`
+              : `DOMINIO TOTAL ROJO · ¡ROMPE UNA BASE EN ${WORLD.TOTAL_DOMINATION_TIME}s!`,
+            2.8
+          );
+        } else {
+          this.dominationTimer = Math.max(0, this.dominationTimer - dt);
+          if (this.dominationTimer <= 0) {
+            this._finishMatch(holder, 'domination');
+          }
+        }
+      } else if (this.dominationTeam !== TEAM.NEUTRAL) {
+        this.dominationTeam = TEAM.NEUTRAL;
+        this.dominationTimer = WORLD.TOTAL_DOMINATION_TIME;
+        this.hud.showToast('DOMINIO TOTAL INTERRUMPIDO', 1.8);
+      }
+
+      // Final Phase (< 60 tickets on either side)
+      if (
+        !this.finalPhase &&
+        (this.tickets[TEAM.BLUE] <= WORLD.FINAL_PHASE_TICKETS ||
+          this.tickets[TEAM.RED] <= WORLD.FINAL_PHASE_TICKETS)
+      ) {
+        this.finalPhase = true;
+        this.sound.playTacticalAlert(true);
+        this.hud.showToast('FASE FINAL · REAPARICIÓN ACELERADA', 2.4);
+      }
+
+      // Ticket depletion victory
+      if (!this.matchEnded) {
+        if (this.tickets[TEAM.RED] <= 0) {
+          this._finishMatch(TEAM.BLUE, 'tickets');
+        } else if (this.tickets[TEAM.BLUE] <= 0) {
+          this._finishMatch(TEAM.RED, 'tickets');
+        }
+      }
+    }
+
+    // 5. Update voxel particle effects
+    this.effects.update(dt);
+
+    // 6. Audio engine hum & smooth cloud pass-through mist
+    if (this.mode === 'flying' && this.player.alive) {
+      const def = this.player.def;
+      const isLanded = this.player.landingState === 'LANDED';
+      const spdNorm = isLanded
+        ? 0
+        : THREE.MathUtils.clamp(
+            (this.player.speed - def.minSpeed) / (def.boostSpeed - def.minSpeed),
+            0,
+            1
+          );
+      const rawCloud = Math.max(
+        this.player.cloudDensity,
+        this.world.getCloudDensity(this.camera.position)
+      );
+      this.cloudMist += (rawCloud - this.cloudMist) * Math.min(1, dt * 6);
+      this.sound.updateEngine(
+        true,
+        spdNorm,
+        !isLanded && (this.player.boosting || this.player.dashTimer > 0),
+        isLanded ? -1 : this.player.controls.throttle,
+        this.cloudMist
+      );
+    } else {
+      this.cloudMist += (0 - this.cloudMist) * Math.min(1, dt * 6);
+      this.sound.updateEngine(false, 0, false, 0, 0);
+    }
+
+    // 7. Camera, Render & HUD
+    this._updateCamera(dt);
+    this.composer.render(dt);
+
+    this.hud.update(dt, {
+      tickets: this.tickets,
+      bleedingTeam: this.bleedingTeam,
+      dominationTeam: this.dominationTeam,
+      dominationTimer: this.dominationTimer,
+      finalPhase: this.finalPhase,
+      world: this.world,
+      player: this.player,
+      aircraftList: this.aircraft,
+      camera: this.camera,
+      lockedTarget: this.lockedTarget,
+      leadAssistActive: this.leadAssistActive,
+      cloudMist: this.cloudMist,
+      mousePos: this.mousePos,
+      flying: this.mode === 'flying'
+    });
+
+    if (this.scoreboardOpen) {
+      this.hud.setScoreboardVisible(true, this.aircraft);
+    }
+
+    this._raf = requestAnimationFrame((t) => this._loop(t));
+  }
+}

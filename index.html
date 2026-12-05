@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%231c7ed6'/%3E%3Cpath d='M16 5l4 10 8 4v3l-8-2-1 6 3 2v2l-6-1-6 1v-2l3-2-1-6-8 2v-3l8-4z' fill='%23fff'/%3E%3C/svg%3E"
+    />
+    <title>Wingline — 10 vs 10</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="viewport"></div>
+      <canvas id="hud-canvas"></canvas>
+
+      <!-- Clean Floating Top Conquest Bar -->
+      <header id="top-bar">
+        <div class="team-score blue">
+          <span class="team-label">AZUL</span>
+          <span id="bleed-blue" class="bleed-flag hidden">▼</span>
+          <span id="score-blue" class="score-num">500</span>
+          <div class="score-track"><div id="bar-blue" class="score-fill blue"></div></div>
+        </div>
+
+        <div id="base-badges" class="base-badges">
+          <div class="base-badge" data-base="A" title="Faro · +35% Radar y Fijación">
+            <span class="base-letter">A</span>
+            <span class="base-perk-tag">RAD</span>
+            <div class="base-meter"><div class="base-meter-fill"></div></div>
+          </div>
+          <div class="base-badge" data-base="B" title="Refinería · +50% Reparación en Bases Aliadas">
+            <span class="base-letter">B</span>
+            <span class="base-perk-tag">REP</span>
+            <div class="base-meter"><div class="base-meter-fill"></div></div>
+          </div>
+          <div class="base-badge" data-base="C" title="Fortaleza · Despliegue Avanzado + Drenaje Extra">
+            <span class="base-letter">C</span>
+            <span class="base-perk-tag">BASE</span>
+            <div class="base-meter"><div class="base-meter-fill"></div></div>
+          </div>
+          <div class="base-badge" data-base="D" title="Observatorio · +20% Recarga de Habilidades">
+            <span class="base-letter">D</span>
+            <span class="base-perk-tag">ARM</span>
+            <div class="base-meter"><div class="base-meter-fill"></div></div>
+          </div>
+        </div>
+
+        <div class="team-score red">
+          <div class="score-track"><div id="bar-red" class="score-fill red"></div></div>
+          <span id="score-red" class="score-num">500</span>
+          <span id="bleed-red" class="bleed-flag hidden">▼</span>
+          <span class="team-label">ROJO</span>
+        </div>
+      </header>
+
+      <!-- Domination 15s / Final Phase Pill -->
+      <div id="match-alert" class="match-alert hidden"></div>
+
+      <!-- Minimal Top-Right Utilities & Killfeed -->
+      <aside id="top-right">
+        <div class="util-row">
+          <button id="btn-invert" class="util-btn" title="Invertir eje Y (I)">Eje Y: Normal</button>
+          <button id="btn-mute" class="util-btn" title="Silenciar audio (M)">Sonido: On</button>
+          <button id="btn-menu" class="util-btn" title="Cambiar avión / Menú (Esc)">Esc · Menú</button>
+        </div>
+        <div id="killfeed" class="killfeed"></div>
+      </aside>
+
+      <!-- Clean Zone / Capture / Resupply Banner -->
+      <div id="zone-banner" class="zone-banner hidden">
+        <div class="zone-banner-top">
+          <span id="zone-title">BASE B · FORTALEZA</span>
+          <span id="zone-status">CAPTURANDO</span>
+        </div>
+        <div class="zone-bar-track">
+          <div id="zone-bar-fill" class="zone-bar-fill"></div>
+        </div>
+        <div id="zone-sub" class="zone-sub hidden"></div>
+      </div>
+
+      <!-- Center Toast Notification -->
+      <div id="event-toast" class="event-toast hidden"></div>
+
+      <!-- Subtle BFV-style lower-center elimination readout -->
+      <div id="elim-feed" class="elim-feed"></div>
+
+      <!-- Lightweight Bottom-Right Flight Telemetry -->
+      <section id="flight-panel" class="flight-panel hidden">
+        <div class="flight-numbers">
+          <div class="metric">
+            <span class="metric-label">KM/H</span>
+            <span id="hud-speed" class="metric-val">0</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">ALT</span>
+            <span id="hud-alt" class="metric-val">0</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">AVIÓN</span>
+            <span id="hud-class" class="metric-val small">CAZA</span>
+          </div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-label speed-label-row">
+            <span><kbd id="key-s" class="mini-key">S</kbd> VEL <kbd id="key-w" class="mini-key">W</kbd></span>
+            <span id="hud-throttle-state" class="key-hint">CRUCERO</span>
+          </div>
+          <div class="bar-track speed-track">
+            <div id="hud-speed-bar" class="bar-fill speed"></div>
+            <div id="hud-cruise-tick" class="speed-tick"></div>
+            <div id="hud-max-tick" class="speed-tick max"></div>
+          </div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-label">
+            <span>CASCO</span>
+            <span id="hud-hp-text">48 / 48</span>
+          </div>
+          <div class="bar-track"><div id="hud-hp-bar" class="bar-fill hp"></div></div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-label">
+            <span>IMPULSO</span>
+            <span class="key-hint">SHIFT</span>
+          </div>
+          <div class="bar-track"><div id="hud-boost-bar" class="bar-fill boost"></div></div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-label">
+            <span id="hud-sec-name">SECUNDARIA</span>
+            <span id="hud-sec-state" class="key-hint">F</span>
+          </div>
+          <div class="bar-track"><div id="hud-sec-bar" class="bar-fill secondary"></div></div>
+        </div>
+      </section>
+
+      <!-- Bottom-Left Radar Label -->
+      <div id="radar-frame" class="radar-frame hidden">
+        <span id="radar-label" class="radar-label">RADAR · TAB</span>
+      </div>
+
+      <!-- Clean Left-Aligned Floating Menu over Live 3D Sky -->
+      <div id="deploy-overlay" class="deploy-overlay">
+        <div class="menu-rail">
+          <div class="menu-header-line">
+            <span class="hair-dot"></span>
+            <span class="hair-rule"></span>
+            <span class="menu-badge">WINGLINE</span>
+            <span class="hair-rule"></span>
+            <span class="hair-dot"></span>
+          </div>
+
+          <div id="deploy-status" class="deploy-status hidden"></div>
+
+          <!-- Aircraft Class Selector (< CAZA >) -->
+          <div class="selector-block">
+            <div class="selector-row">
+              <button type="button" id="btn-class-prev" class="nav-sq" aria-label="Avión anterior">‹</button>
+              <div class="selector-center">
+                <span id="menu-class-role" class="selector-kicker">INTERCEPTOR</span>
+                <span id="menu-class-name" class="selector-value">CAZA</span>
+              </div>
+              <button type="button" id="btn-class-next" class="nav-sq" aria-label="Siguiente avión">›</button>
+            </div>
+
+            <div class="plane-preview-wrap">
+              <img id="menu-class-thumb" class="plane-thumb" alt="Avión" />
+              <div class="mini-stats">
+                <div class="mini-stat"><span>VEL</span><div class="ms-track"><div id="ms-speed" class="ms-fill"></div></div></div>
+                <div class="mini-stat"><span>AGI</span><div class="ms-track"><div id="ms-agility" class="ms-fill"></div></div></div>
+                <div class="mini-stat"><span>BLI</span><div class="ms-track"><div id="ms-armor" class="ms-fill"></div></div></div>
+                <div class="mini-stat"><span>CAP</span><div class="ms-track"><div id="ms-capture" class="ms-fill"></div></div></div>
+              </div>
+            </div>
+
+            <div id="menu-class-meta" class="selector-meta"></div>
+            <div id="class-dots" class="class-dots"></div>
+          </div>
+
+          <div class="menu-divider">
+            <span class="hair-dot"></span><span class="hair-rule"></span><span class="hair-dot"></span>
+          </div>
+
+          <!-- Spawn Location Selector (< PORTAAVIONES / BASE B >) -->
+          <div class="selector-block compact">
+            <div class="selector-row">
+              <button type="button" id="btn-spawn-prev" class="nav-sq" aria-label="Punto anterior">‹</button>
+              <div class="selector-center">
+                <span class="selector-kicker">DESPLIEGUE</span>
+                <span id="menu-spawn-name" class="selector-value small">PORTAAVIONES</span>
+              </div>
+              <button type="button" id="btn-spawn-next" class="nav-sq" aria-label="Siguiente punto">›</button>
+            </div>
+            <div id="menu-spawn-hint" class="selector-meta muted">Base segura de inicio</div>
+          </div>
+
+          <div class="menu-divider">
+            <span class="hair-dot"></span><span class="hair-rule"></span><span class="hair-dot"></span>
+          </div>
+
+          <!-- Architectural Double-Bordered Action Button -->
+          <button id="btn-deploy" class="cta-btn">
+            <span class="cta-corner tl"></span>
+            <span class="cta-corner br"></span>
+            <span id="btn-deploy-label">DESPEGAR</span>
+          </button>
+        </div>
+
+        <!-- Subtle Bottom Controls Hint -->
+        <div class="menu-footer-keys">
+          <span><b>RATÓN</b> APUNTAR</span>
+          <span><b>W / S</b> VELOCIDAD</span>
+          <span><b>A / D</b> ALABEO</span>
+          <span><b>SHIFT</b> IMPULSO</span>
+          <span><b>CLIC</b> DISPARAR</span>
+          <span><b>F</b> HABILIDAD</span>
+          <span><b>Q / E</b> TONEL</span>
+          <span><b>TAB</b> MARCADOR</span>
+        </div>
+      </div>
+
+      <!-- Scoreboard Overlay (Hold Tab) -->
+      <div id="scoreboard" class="scoreboard hidden">
+        <div class="scoreboard-panel">
+          <div class="scoreboard-header">
+            <span>MARCADOR · 10 vs 10</span>
+            <span>CONQUISTA 500 · 5 BASES · DOMINIO 15s</span>
+          </div>
+          <div class="scoreboard-cols">
+            <div class="sb-team">
+              <div class="sb-team-title blue">EQUIPO AZUL</div>
+              <table>
+                <thead>
+                  <tr><th>PILOTO</th><th>AVIÓN</th><th>B</th><th>M</th><th>CAP</th></tr>
+                </thead>
+                <tbody id="sb-blue-body"></tbody>
+              </table>
+            </div>
+            <div class="sb-team">
+              <div class="sb-team-title red">EQUIPO ROJO</div>
+              <table>
+                <thead>
+                  <tr><th>PILOTO</th><th>AVIÓN</th><th>B</th><th>M</th><th>CAP</th></tr>
+                </thead>
+                <tbody id="sb-red-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Clean Match End Overlay -->
+      <div id="end-overlay" class="end-overlay hidden">
+        <div class="end-panel">
+          <div id="end-kicker" class="end-kicker">PARTIDA FINALIZADA</div>
+          <h2 id="end-title">Victoria Azul</h2>
+          <div id="end-scoreline" class="end-scoreline">180 — 0</div>
+          <div id="end-stats" class="end-stats"></div>
+          <button id="btn-restart" class="cta-btn">
+            <span class="cta-corner tl"></span>
+            <span class="cta-corner br"></span>
+            <span>NUEVA PARTIDA</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

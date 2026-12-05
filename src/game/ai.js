@@ -1,0 +1,417 @@
+import * as THREE from 'three';
+import { TEAM, WORLD } from './constants.js';
+
+const _toTarget = new THREE.Vector3();
+const _desiredPos = new THREE.Vector3();
+const _leadPos = new THREE.Vector3();
+const _sep = new THREE.Vector3();
+const _lookAhead = new THREE.Vector3();
+
+function wrapAngle(a) {
+  if (!Number.isFinite(a)) return 0;
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
+
+export class BotAI {
+  updateAll(dt, aircraftList, world, dominationTeam = TEAM.NEUTRAL) {
+    for (const bot of aircraftList) {
+      if (bot.isPlayer || !bot.alive) continue;
+      this._updateBot(dt, bot, aircraftList, world, dominationTeam);
+    }
+  }
+
+  _updateBot(dt, bot, aircraftList, world, dominationTeam) {
+    // Wait cleanly while parked on runway resupplying or executing catapult takeoff
+    if (bot.landingState !== 'AIRBORNE') return;
+
+    const st = bot.aiState;
+    const ctrl = bot.controls;
+
+    // Reset transient inputs
+    ctrl.yaw = 0;
+    ctrl.pitch = 0;
+    ctrl.roll = 0;
+    ctrl.throttle = 0;
+    ctrl.boost = false;
+    ctrl.firePrimary = false;
+    ctrl.fireSecondary = false;
+    ctrl.evade = 0;
+
+    // Burst fire cadence so sky has crisp tracer streaks without laser-beam monotony
+    st.burstTimer -= dt;
+    if (st.burstTimer <= 0) {
+      st.burstOn = !st.burstOn;
+      st.burstTimer = st.burstOn ? 0.55 + Math.random() * 0.75 : 0.25 + Math.random() * 0.45;
+    }
+
+    // Re-evaluate high-level tactical decision periodically
+    st.decisionTimer -= dt;
+    if (st.decisionTimer <= 0 || (st.target && !st.target.alive)) {
+      st.decisionTimer = 0.75 + Math.random() * 0.65;
+      this._chooseDecision(bot, aircraftList, world, dominationTeam);
+    }
+
+    // Class secondary trigger for Enjambre drone squad
+    if (bot.def.secondary.type === 'drones' && bot.secondaryCooldown <= 0) {
+      const nearEnemy = this._findNearestEnemy(bot, aircraftList, 330);
+      if (nearEnemy || (st.mode === 'CAPTURE' && st.objectiveBase)) {
+        ctrl.fireSecondary = true;
+      }
+    }
+
+    // Evade trigger when taking fire
+    if (bot.underFireTimer > 1.4 && bot.evadeCooldown <= 0 && Math.random() < 0.04) {
+      ctrl.evade = st.orbitSign;
+    }
+
+    // Determine desired 3D waypoint based on mode
+    let targetAimPos = null;
+    let combatTarget = st.target && st.target.alive ? st.target : null;
+
+    let isLandingApproach = false;
+    const ownSupply = world.getSupplyZone?.(bot.team, bot.position);
+
+    if (st.mode === 'REPAIR' && st.objectiveBase) {
+      if (ownSupply && st.objectiveBase === ownSupply) {
+        // Glide directly onto own Supply Island runway and brake to touch down!
+        const distSq =
+          (bot.position.x - ownSupply.position.x) ** 2 +
+          (bot.position.z - ownSupply.position.z) ** 2;
+        const horizDist = Math.sqrt(distSq);
+        isLandingApproach = horizDist < 220;
+        const targetY =
+          horizDist < 75 ? ownSupply.deckY + 5 : horizDist < 170 ? ownSupply.deckY + 18 : 65;
+        _desiredPos.set(ownSupply.position.x, targetY, ownSupply.position.z);
+        ctrl.throttle = horizDist < 155 ? -1 : 1;
+        if (horizDist > 260 && bot.boostEnergy > 0.45) ctrl.boost = true;
+      } else {
+        this._computeBaseOrbitPoint(bot, st.objectiveBase, 78, _desiredPos);
+        ctrl.throttle = 1;
+        if (bot.boostEnergy > 0.45) ctrl.boost = true;
+      }
+    } else if (st.mode === 'DOGFIGHT' && combatTarget) {
+      const dist = bot.position.distanceTo(combatTarget.position);
+      const timeToHit = Math.min(1.4, dist / bot.def.primary.speed);
+      _leadPos
+        .copy(combatTarget.position)
+        .addScaledVector(combatTarget.velocity, timeToHit * 0.82);
+
+      // Slight human-like aim imperfection so fights feel lively and fair
+      const jitter = Math.sin(bot.slotIndex * 3.1 + performance.now() * 0.002) * (dist * 0.014);
+      _leadPos.x += jitter;
+      _leadPos.y += jitter * 0.5;
+
+      _desiredPos.copy(_leadPos);
+      targetAimPos = _leadPos;
+
+      // Throttle control to avoid overshooting or falling behind
+      if (dist > 240) {
+        ctrl.throttle = 1;
+        if (dist > 340 && bot.boostEnergy > 0.5) ctrl.boost = true;
+      } else if (dist < 85) {
+        ctrl.throttle = -1;
+      }
+
+      // Interceptor dash when closing or evading
+      if (bot.def.secondary.type === 'dash' && bot.secondaryCooldown <= 0 && dist > 260) {
+        ctrl.fireSecondary = true;
+      }
+    } else {
+      // CAPTURE / DEFEND base orbit
+      const base = st.objectiveBase || world.getForwardBase?.() || world.bases[0];
+      const baseDist = Math.hypot(
+        bot.position.x - base.position.x,
+        bot.position.z - base.position.z
+      );
+      if (baseDist > base.radius * 0.92) {
+        _desiredPos.set(base.position.x, 72 + (bot.slotIndex % 3) * 14, base.position.z);
+        ctrl.throttle = 1;
+        if (baseDist > 340 && bot.boostEnergy > 0.55) ctrl.boost = true;
+      } else {
+        // Orbit smoothly inside capture cylinder well below the 155m capture ceiling
+        this._computeBaseOrbitPoint(bot, base, 64 + (bot.slotIndex % 3) * 16, _desiredPos);
+        ctrl.throttle = -0.25;
+      }
+
+      // Ground-strike opportunity: Artillado strafes enemy base AA turrets when approaching!
+      if (
+        bot.classId === 'artillado' &&
+        base.turretAlive &&
+        base.owner !== TEAM.NEUTRAL &&
+        base.owner !== bot.team &&
+        baseDist < 290 &&
+        baseDist > 75
+      ) {
+        targetAimPos = base.turretWorldPos;
+      }
+
+      // Opportunistic fire at nearby enemy inside line of sight even while capturing
+      if (!targetAimPos) {
+        if (!combatTarget) {
+          combatTarget = this._findNearestEnemy(bot, aircraftList, 320);
+        }
+        if (combatTarget) {
+          const dist = bot.position.distanceTo(combatTarget.position);
+          const tHit = Math.min(1.2, dist / bot.def.primary.speed);
+          _leadPos.copy(combatTarget.position).addScaledVector(combatTarget.velocity, tHit * 0.8);
+          targetAimPos = _leadPos;
+        }
+      }
+    }
+
+    // Apply separation from very close friendly planes so squadrons look natural
+    _sep.set(0, 0, 0);
+    for (const other of aircraftList) {
+      if (!other.alive || other === bot) continue;
+      const dx = bot.position.x - other.position.x;
+      const dy = bot.position.y - other.position.y;
+      const dz = bot.position.z - other.position.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      const minD = other.team === bot.team ? 26 : 18;
+      if (dSq > 0.01 && dSq < minD * minD) {
+        const inv = (minD - Math.sqrt(dSq)) / minD;
+        _sep.x += dx * inv * 1.4;
+        _sep.y += dy * inv * 0.8;
+        _sep.z += dz * inv * 1.4;
+      }
+    }
+    _desiredPos.add(_sep);
+
+    // Clamp desired altitude into comfortable flight band (relaxed during intentional runway landing)
+    if (!isLandingApproach) {
+      const desiredGround = world.getGroundHeight(_desiredPos.x, _desiredPos.z, 18);
+      _desiredPos.y = THREE.MathUtils.clamp(_desiredPos.y, Math.max(36, desiredGround + 28), 255);
+    }
+
+    // Anti-camp avoidance: veer smoothly away from the opposing team's restricted spawn/supply zones
+    const enemySupply = world.getEnemySupplyZone?.(bot.team, bot.position);
+    if (enemySupply) {
+      const distSupply = Math.hypot(
+        bot.position.x - enemySupply.position.x,
+        bot.position.z - enemySupply.position.z
+      );
+      const distCarrier = Math.hypot(
+        bot.position.x - enemySupply.carrierPos.x,
+        bot.position.z - enemySupply.carrierPos.z
+      );
+      if (distSupply < enemySupply.defenseRadius + 50 || distCarrier < enemySupply.defenseRadius + 50) {
+        _desiredPos.set(0, 95, 0);
+        ctrl.throttle = 1;
+      }
+    }
+
+    // Steer toward _desiredPos
+    _toTarget.copy(_desiredPos).sub(bot.position);
+    const horizDist = Math.hypot(_toTarget.x, _toTarget.z);
+    const desiredYaw = Math.atan2(-_toTarget.x, -_toTarget.z);
+    const yawError = wrapAngle(desiredYaw - bot.yaw);
+    const desiredPitch = Math.atan2(_toTarget.y, Math.max(12, horizDist));
+    const pitchError = desiredPitch - bot.pitch;
+
+    ctrl.yaw = THREE.MathUtils.clamp(yawError * 2.2, -1, 1);
+    ctrl.pitch = THREE.MathUtils.clamp(pitchError * 2.4, -1, 1);
+
+    // Evasive weave if actively taking sustained fire
+    if (bot.underFireTimer > 0.9 && st.mode !== 'DOGFIGHT') {
+      ctrl.yaw = THREE.MathUtils.clamp(ctrl.yaw + Math.sin(performance.now() * 0.005 + bot.slotIndex) * 0.65, -1, 1);
+      if (bot.def.secondary.type === 'dash' && bot.secondaryCooldown <= 0) {
+        ctrl.fireSecondary = true;
+      }
+    }
+
+    // Look-ahead terrain & ocean collision avoidance (bypassed only while gliding down onto own supply deck)
+    if (!isLandingApproach) {
+      _lookAhead.copy(bot.position).addScaledVector(bot.forward, bot.speed * 1.15);
+      const groundHere = world.getGroundHeight(bot.position.x, bot.position.z, 12);
+      const groundAhead = world.getGroundHeight(_lookAhead.x, _lookAhead.z, 16);
+      const minSafeY = Math.max(groundHere, groundAhead) + 24;
+
+      if (bot.position.y < minSafeY || _lookAhead.y < groundAhead + 16) {
+        ctrl.pitch = 1.0;
+        ctrl.throttle = 1;
+      } else if (bot.position.y > WORLD.MAX_ALTITUDE - 30) {
+        ctrl.pitch = -0.8;
+      }
+    } else if (bot.position.y < ownSupply.deckY + 2) {
+      ctrl.pitch = 0.25;
+    }
+
+    // Firing checks (works against both enemy aircraft AND enemy base AA turrets)
+    if (targetAimPos) {
+      _toTarget.copy(targetAimPos).sub(bot.position);
+      const dist = _toTarget.length();
+      if (dist > 15 && dist < bot.def.primary.range * 0.92) {
+        _toTarget.divideScalar(dist);
+        const align = bot.forward.dot(_toTarget);
+        if (align > 0.965 && st.burstOn) {
+          ctrl.firePrimary = true;
+        }
+        // Secondary weapons (missiles / rockets)
+        if (bot.secondaryCooldown <= 0 && align > 0.94) {
+          if (combatTarget && bot.def.secondary.type === 'missile' && dist > 115 && dist < 410) {
+            ctrl.fireSecondary = true;
+          } else if (bot.def.secondary.type === 'rockets' && dist > 70 && dist < 290 && align > 0.975) {
+            ctrl.fireSecondary = true;
+          }
+        }
+      }
+    }
+  }
+
+  _computeBaseOrbitPoint(bot, base, altitude, out) {
+    const dx = bot.position.x - base.position.x;
+    const dz = bot.position.z - base.position.z;
+    const angle = Math.atan2(dz, dx) + bot.aiState.orbitSign * 0.72;
+    const orbitR = base.radius * 0.62;
+    out.set(
+      base.position.x + Math.cos(angle) * orbitR,
+      altitude,
+      base.position.z + Math.sin(angle) * orbitR
+    );
+  }
+
+  _findNearestEnemy(bot, aircraftList, maxRange) {
+    let best = null;
+    let bestDistSq = maxRange * maxRange;
+    for (const other of aircraftList) {
+      if (!other.alive || other.team === bot.team || other.stealthTimer > 0) continue;
+      const dSq = bot.position.distanceToSquared(other.position);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = other;
+      }
+    }
+    return best;
+  }
+
+  _chooseDecision(bot, aircraftList, world, dominationTeam = TEAM.NEUTRAL) {
+    const st = bot.aiState;
+    const team = bot.team;
+    const hpRatio = bot.hp / bot.maxHp;
+
+    // 0. Urgent Total Domination Defense: if enemy holds all bases, rush nearest base to cancel 15s loss!
+    if (dominationTeam !== TEAM.NEUTRAL && dominationTeam !== team) {
+      let closestBase = world.bases[0];
+      let bestD = Infinity;
+      for (const b of world.bases) {
+        const d = bot.position.distanceTo(b.position);
+        if (d < bestD) {
+          bestD = d;
+          closestBase = b;
+        }
+      }
+      st.mode = 'CAPTURE';
+      st.objectiveBase = closestBase;
+      st.target = null;
+      return;
+    }
+
+    // 1. Low HP retreat to nearest friendly Supply Island (fast repair) or nearest owned base
+    if (hpRatio < 0.42) {
+      const ownSupply = world.getSupplyZone?.(team, bot.position);
+      let bestSpot = ownSupply || null;
+      let bestD = ownSupply ? bot.position.distanceTo(ownSupply.position) * 0.72 : Infinity;
+      for (const b of world.bases) {
+        if (b.owner !== team) continue;
+        const d = bot.position.distanceTo(b.position);
+        if (d < bestD) {
+          bestD = d;
+          bestSpot = b;
+        }
+      }
+      if (bestSpot) {
+        st.mode = 'REPAIR';
+        st.objectiveBase = bestSpot;
+        st.target = null;
+        return;
+      }
+    }
+
+    // 2. Score each base AND capturable Fleet Carrier for tactical importance
+    const preferredIdx = bot.slotIndex % world.bases.length;
+    let bestBase = world.getForwardBase?.() || world.bases[0];
+    let bestBaseScore = -Infinity;
+
+    const objectives = [...world.bases];
+    if (world.carriers) {
+      for (const c of world.carriers) {
+        if (c.capturable) objectives.push(c);
+      }
+    }
+
+    for (let i = 0; i < objectives.length; i++) {
+      const b = objectives[i];
+      const isCarrier = !!b.capturable;
+      const dist = Math.hypot(bot.position.x - b.position.x, bot.position.z - b.position.z);
+      let score = -dist * 0.0014;
+
+      if (b.owner === TEAM.NEUTRAL) score += isCarrier ? 1.85 : 2.3;
+      else if (b.owner !== team) score += isCarrier ? 1.55 : 1.95;
+      else if (b.contested || (team === TEAM.BLUE ? b.redWeight > 0 : b.blueWeight > 0)) {
+        score += isCarrier ? 2.0 : 2.6; // defend friendly objective under attack!
+      } else {
+        score += 0.1;
+      }
+
+      if (b.id === 'C') score += 0.55; // Base C (Fortaleza) has high strategic value
+      if (!isCarrier && i === preferredIdx) score += 0.85;
+      if (isCarrier && bot.slotIndex % 4 === 3) score += 0.55; // Dedicated flank pilots contest Fleet Carriers!
+      if (score > bestBaseScore) {
+        bestBaseScore = score;
+        bestBase = b;
+      }
+    }
+
+    st.objectiveBase = bestBase;
+
+    // 3. Evaluate enemy aircraft nearby based on class role
+    const engageRange =
+      bot.classId === 'caza'
+        ? 470
+        : bot.classId === 'artillado'
+          ? 270
+          : 250;
+
+    let bestEnemy = null;
+    let bestEnemyScore = -Infinity;
+
+    const enemySupply = world.getEnemySupplyZone?.(team, bot.position);
+    for (const enemy of aircraftList) {
+      if (!enemy.alive || enemy.team === team) continue;
+      // Never chase enemies into the opponent's protected spawn/supply zone!
+      if (enemySupply && enemySupply.isInsideRestricted(enemy.position)) continue;
+      const dist = bot.position.distanceTo(enemy.position);
+      if (dist > engageRange) continue;
+
+      let eScore = (engageRange - dist) / engageRange;
+      // Prioritize enemies contesting our target base
+      const dToBase = Math.hypot(
+        enemy.position.x - bestBase.position.x,
+        enemy.position.z - bestBase.position.z
+      );
+      if (dToBase < bestBase.radius * 1.4) eScore += 0.75;
+      // Prioritize wounded targets
+      if (enemy.hp < enemy.maxHp * 0.45) eScore += 0.4;
+      // Prioritize enemy Enjambre / Artillado planes trying to capture
+      if (enemy.classId === 'enjambre' || enemy.classId === 'artillado') eScore += 0.25;
+
+      if (eScore > bestEnemyScore) {
+        bestEnemyScore = eScore;
+        bestEnemy = enemy;
+      }
+    }
+
+    // Enjambre & Artillado favor capturing unless an enemy is close
+    const wantsObjective =
+      (bot.classId === 'enjambre' || bot.classId === 'artillado') &&
+      (bestBase.owner !== team || bestBase.contested);
+
+    if (bestEnemy && (!wantsObjective || bot.position.distanceTo(bestEnemy.position) < 165)) {
+      st.mode = 'DOGFIGHT';
+      st.target = bestEnemy;
+    } else {
+      st.mode = 'CAPTURE';
+      st.target = bestEnemy;
+    }
+  }
+}
