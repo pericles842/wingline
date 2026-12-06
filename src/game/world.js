@@ -466,44 +466,6 @@ function createCloudShaderMaterial() {
       varying vec3 vLocalPos;
       varying float vFogDepth;
 
-      // Soft 3D value noise for painterly cotton/vapor cloud texture on every voxel face
-      float hash31(vec3 p) {
-        p = fract(p * 0.1031);
-        p += dot(p, p.yzx + 33.33);
-        return fract((p.x + p.y) * p.z);
-      }
-
-      float noise3(vec3 p) {
-        vec3 i = floor(p);
-        vec3 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-
-        float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
-        float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
-        float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
-        float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
-        float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
-        float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
-        float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
-        float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
-
-        float nx00 = mix(n000, n100, f.x);
-        float nx10 = mix(n010, n110, f.x);
-        float nx01 = mix(n001, n101, f.x);
-        float nx11 = mix(n011, n111, f.x);
-        float nxy0 = mix(nx00, nx10, f.y);
-        float nxy1 = mix(nx01, nx11, f.y);
-        return mix(nxy0, nxy1, f.z);
-      }
-
-      float fbm(vec3 p) {
-        float v = 0.0;
-        v += 0.58 * noise3(p);
-        v += 0.28 * noise3(p * 2.1 + 7.3);
-        v += 0.14 * noise3(p * 4.3 + 19.1);
-        return v;
-      }
-
       void main() {
         vec3 N = normalize(vWorldNormal);
         vec3 V = normalize(cameraPosition - vWorldPos);
@@ -515,12 +477,13 @@ function createCloudShaderMaterial() {
         // Vertical gradient inside each cloud (soft translucent sky-blue belly -> bright white top)
         float hGrad = clamp((vLocalPos.y + 18.0) / 40.0, 0.0, 1.0);
 
-        // Soft animated fluffy vapor grain across cube faces
-        vec3 texCoord = vLocalPos * 0.11 + vec3(uTime * 0.04, uTime * 0.02, -uTime * 0.03);
-        float wisp = fbm(texCoord);
-        float fineGrain = noise3(vLocalPos * 0.42);
+        // Fast analytical vapor variation (replaces 4x 3D value-noise octaves for ~10x faster cloud shading!)
+        vec3 p = vLocalPos * 0.12 + vec3(uTime * 0.05, uTime * 0.02, -uTime * 0.04);
+        float wisp = 0.5
+          + 0.28 * sin(p.x * 1.7 + cos(p.z * 1.3 + p.y))
+          + 0.22 * cos(p.y * 1.9 - sin(p.x * 1.1 - p.z * 1.5));
 
-        // Blend airy palette matching reference photo (sky-blue vapor underside -> luminous white crown)
+        // Blend airy palette (sky-blue vapor underside -> luminous white crown)
         float lightMix = clamp(sunWrap * 0.52 + upFactor * 0.32 + hGrad * 0.24 + (wisp - 0.5) * 0.22, 0.0, 1.0);
         vec3 col = mix(uBellyColor, uMidColor, smoothstep(0.12, 0.58, lightMix));
         col = mix(col, uTopColor, smoothstep(0.50, 0.88, lightMix));
@@ -529,7 +492,6 @@ function createCloudShaderMaterial() {
         col = mix(col, col * vColor, 0.45);
         float rim = pow(1.0 - max(dot(N, V), 0.0), 2.4);
         col = mix(col, uTopColor, rim * 0.24);
-        col += (fineGrain - 0.5) * 0.028;
 
         // Atmospheric sky fade toward far horizon
         float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth);
@@ -678,8 +640,8 @@ function buildClouds() {
       count--;
     }
   };
-  tryPlace(20, 118, 160, 0.9, 1.2, 190, 1050);
-  tryPlace(12, 250, 315, 1.35, 1.65, 280, 1150);
+  tryPlace(15, 118, 160, 0.9, 1.2, 210, 1050);
+  tryPlace(8, 250, 315, 1.35, 1.65, 310, 1150);
 
   for (let i = 0; i < specs.length; i++) {
     const sp = specs[i];
@@ -688,7 +650,7 @@ function buildClouds() {
     const mesh = new THREE.Mesh(built.geo, mat);
     mesh.position.set(sp.x, sp.y, sp.z);
     mesh.rotation.y = rand() * Math.PI * 2;
-    mesh.castShadow = true;
+    mesh.castShadow = sp.y < 200;
     group.add(mesh);
 
     cloudList.push({
@@ -1949,7 +1911,7 @@ export class World {
     this.sunLight.target.position.set(0, 0, 0);
     this.scene.add(this.sunLight.target);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(4096, 4096);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 200;
     this.sunLight.shadow.camera.far = 3400;
     const d = 1150;
@@ -1969,9 +1931,9 @@ export class World {
   }
 
   _buildOcean(shores = []) {
-    // Stylized dual-layer Voronoi caustic water + lagoon shallows, animated shore foam,
+    // Stylized Voronoi caustic water + lagoon shallows, animated shore foam,
     // cartoon sun glints, sky Fresnel and real received shadows (planes/clouds/islands).
-    const geo = new THREE.PlaneGeometry(9600, 9600, 96, 96);
+    const geo = new THREE.PlaneGeometry(9600, 9600, 64, 64);
     geo.rotateX(-Math.PI / 2);
 
     const MAX_SHORES = 32;
@@ -2063,28 +2025,25 @@ export class World {
       float causticWeb(vec2 uv, float time, float warpAmt) {
         vec2 p = uv;
         p += vec2(
-          sin(uv.y * 1.45 + time * 0.65) + 0.5 * cos(uv.x * 0.85 - time * 0.45),
-          cos(uv.x * 1.35 - time * 0.58) + 0.5 * sin(uv.y * 0.92 + time * 0.52)
+          sin(uv.y * 1.45 + time * 0.65),
+          cos(uv.x * 1.35 - time * 0.58)
         ) * warpAmt;
         vec2 i = floor(p);
         vec2 f = fract(p);
         float d1 = 8.0;
         float d2 = 8.0;
-        float d3 = 8.0;
         for (int y = -1; y <= 1; y++) {
           for (int x = -1; x <= 1; x++) {
             vec2 neighbor = vec2(float(x), float(y));
             vec2 rnd = hash22(i + neighbor);
             vec2 pt = 0.5 + 0.37 * sin(time * 0.72 + 6.28318 * rnd);
-            float d = length(neighbor + pt - f);
-            if (d < d1) { d3 = d2; d2 = d1; d1 = d; }
-            else if (d < d2) { d3 = d2; d2 = d; }
-            else if (d < d3) { d3 = d; }
+            vec2 diff = neighbor + pt - f;
+            float d = dot(diff, diff);
+            if (d < d1) { d2 = d1; d1 = d; }
+            else if (d < d2) { d2 = d; }
           }
         }
-        float edge = d2 - d1;
-        float junction = smoothstep(0.0, 0.55, d3 - d1);
-        return edge * (0.62 + 0.38 * junction);
+        return sqrt(d2) - sqrt(d1);
       }
 
       float shoreDist(vec2 p) {
@@ -2106,39 +2065,44 @@ export class World {
         vec2 wp = vWorldPos.xz;
         float dist = vFogDepth;
         float t = uTime;
-
-        vec2 topUV = wp * 0.044 + vec2(t * 0.075, t * 0.045);
-        vec2 deepUV = wp * 0.044 + vec2(0.36 - t * 0.045, -0.28 + t * 0.055);
-        float widthVar = 0.007 * sin(wp.x * 0.018 + wp.y * 0.015 + t * 0.35);
-        float deepEdge = causticWeb(deepUV, t * 0.55 + 1.7, 0.24);
-        float topEdge = causticWeb(topUV, t * 0.65, 0.26);
-        float aaDeep = max(fwidth(deepEdge) * 1.4, 0.01);
-        float aaTop = max(fwidth(topEdge) * 1.4, 0.01);
-        float deepMask = smoothstep(0.044 + widthVar + aaDeep, 0.044 + widthVar - aaDeep, deepEdge);
-        float topMask = smoothstep(0.036 + widthVar + aaTop, 0.036 + widthVar - aaTop, topEdge);
-        float detailFade = 1.0 - smoothstep(650.0, 1850.0, dist);
+        float detailFade = 1.0 - smoothstep(650.0, 1650.0, dist);
 
         // Open sea deepens beyond the arena, framing the playable archipelago
         float radial = length(wp);
         vec3 base = mix(uBaseColor, uDeepColor * 0.92, smoothstep(950.0, 1900.0, radial) * 0.6);
 
-        // Lagoon shallows around every island / sandbar
-        float sd = shoreDist(wp);
+        // Skip shore SDF loop completely outside the island arena (massive GPU win!)
+        float sd = radial < 1260.0 ? shoreDist(wp) : 200.0;
         float shallow = 1.0 - smoothstep(0.0, 80.0, sd);
         base = mix(base, uShallowColor, shallow * shallow * 0.9);
 
+        // Only evaluate expensive Voronoi caustics where detailFade is visible
+        float topMask = 0.0;
+        float deepMask = 0.0;
+        if (detailFade > 0.01) {
+          vec2 topUV = wp * 0.044 + vec2(t * 0.075, t * 0.045);
+          float widthVar = 0.007 * sin(wp.x * 0.018 + wp.y * 0.015 + t * 0.35);
+          float topEdge = causticWeb(topUV, t * 0.65, 0.24);
+          topMask = smoothstep(0.056 + widthVar, 0.022 + widthVar, topEdge);
+          // Fast secondary deep ripple layer (replaces a full second 3x3 Voronoi pass)
+          float w1 = sin(wp.x * 0.095 - t * 0.8 + cos(wp.y * 0.08 + t * 0.6));
+          float w2 = cos(wp.y * 0.09 + t * 0.7 - sin(wp.x * 0.075 - t * 0.5));
+          deepMask = smoothstep(0.55, 0.96, abs(w1 * w2));
+        }
+
         vec3 col = base;
-        col = mix(col, uDeepColor, deepMask * 0.36 * detailFade * (1.0 - shallow * 0.6));
+        col = mix(col, uDeepColor, deepMask * 0.3 * detailFade * (1.0 - shallow * 0.6));
         col = mix(col, uFoamColor, topMask * (0.46 + shallow * 0.3) * detailFade);
 
-        // Shore foam: crisp lip + rings that roll toward the beach
-        float aaS = max(fwidth(sd), 0.6);
-        float wobble = sin(wp.x * 0.11 + t * 1.3) * 1.2 + cos(wp.y * 0.13 - t) * 1.0;
-        float lip = 1.0 - smoothstep(2.5 + wobble - aaS, 2.5 + wobble + aaS, sd);
-        float wave = sin(sd * 0.24 + t * 2.0);
-        float rings = smoothstep(0.82 - aaS * 0.1, 0.9, wave) * (1.0 - smoothstep(5.0, 30.0, sd));
-        float foam = max(lip, rings * 0.75) * step(-6.0, sd);
-        col = mix(col, vec3(1.0), foam * 0.92);
+        // Shore foam only near islands
+        if (sd < 34.0) {
+          float wobble = sin(wp.x * 0.11 + t * 1.3) * 1.2 + cos(wp.y * 0.13 - t) * 1.0;
+          float lip = 1.0 - smoothstep(1.8 + wobble, 3.4 + wobble, sd);
+          float wave = sin(sd * 0.24 + t * 2.0);
+          float rings = smoothstep(0.8, 0.92, wave) * (1.0 - smoothstep(5.0, 30.0, sd));
+          float foam = max(lip, rings * 0.75) * step(-6.0, sd);
+          col = mix(col, vec3(1.0), foam * 0.92);
+        }
 
         // Stylized micro-normal for sun glints + sky Fresnel
         vec2 g = vec2(
@@ -2150,12 +2114,13 @@ export class World {
         float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
         col = mix(col, uSkyColor, fres * 0.4);
 
-        float shadow = getShadowMask();
-        vec3 R = reflect(-V, N);
-        float spec = pow(max(dot(R, uSunDir), 0.0), 520.0);
-        // Glitter: the glint only lights up on the caustic strands, so it sparkles instead of smearing
-        float glint = smoothstep(0.4, 0.75, spec) * detailFade * (0.25 + topMask * 0.9);
-        col += uSunColor * glint * 1.35 * shadow;
+        float shadow = radial < 1350.0 ? getShadowMask() : 1.0;
+        if (detailFade > 0.01) {
+          vec3 R = reflect(-V, N);
+          float spec = pow(max(dot(R, uSunDir), 0.0), 520.0);
+          float glint = smoothstep(0.4, 0.75, spec) * detailFade * (0.25 + topMask * 0.9);
+          col += uSunColor * glint * 1.35 * shadow;
+        }
 
         // Cool, slightly tinted shadows on the water (planes & clouds read their altitude)
         col = mix(col * vec3(0.5, 0.64, 0.78), col, shadow);

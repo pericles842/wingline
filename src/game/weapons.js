@@ -58,6 +58,9 @@ export class WeaponSystem {
         speed: 350,
         damage: 12,
         splashRadius: 0,
+        noProxDetonate: false,
+        shipDamageMult: 1,
+        fromDrone: false,
         turretDamageMult: 1,
         markDuration: 0,
         designatesTarget: false,
@@ -186,6 +189,9 @@ export class WeaponSystem {
     p.speed = opts.speed;
     p.damage = opts.damage;
     p.splashRadius = opts.splashRadius || 0;
+    p.noProxDetonate = !!opts.noProxDetonate;
+    p.shipDamageMult = opts.shipDamageMult || 1;
+    p.fromDrone = !!opts.fromDrone;
     p.turretDamageMult = opts.turretDamageMult || 1;
     p.markDuration = opts.markDuration || 0;
     p.designatesTarget = !!opts.designatesTarget;
@@ -204,7 +210,8 @@ export class WeaponSystem {
   _bulletTrail(p, dt) {
     p.trailTimer += dt;
     if (p.style === 'cannon') {
-      if (p.trailTimer >= 0.04) {
+      const interval = p.splashRadius >= 7 ? 0.026 : 0.04;
+      if (p.trailTimer >= interval) {
         p.trailTimer = 0;
         this.effects.spawnShellTrail(p.pos, p.dir);
       }
@@ -266,6 +273,8 @@ export class WeaponSystem {
       speed: weaponSpec.speed,
       damage: weaponSpec.damage,
       splashRadius: weaponSpec.splashRadius || 0,
+      noProxDetonate: !!weaponSpec.noProxDetonate,
+      shipDamageMult: weaponSpec.shipDamageMult || 1,
       turretDamageMult: weaponSpec.turretDamageMult || 1,
       markDuration: weaponSpec.markDuration || 0,
       designatesTarget: !!weaponSpec.designatesTarget,
@@ -679,13 +688,84 @@ export class WeaponSystem {
         this._bulletTrail(p, dt);
       }
 
-      // Smoke puffs for missiles and rockets
+      // Smoke & fiery booster ribbons for missiles and rockets
       if (p.kind !== 'bullet' && p.kind !== 'bomb') {
         p.smokeTimer += dt;
-        if (p.smokeTimer >= 0.025) {
+        const step = p.kind === 'rocket' ? 0.018 : 0.025;
+        if (p.smokeTimer >= step) {
           p.smokeTimer = 0;
-          this.effects.spawnEnginePuff(p.pos, _origin, p.kind === 'rocket');
+          if (p.kind === 'rocket') this.effects.spawnRocketTrail(p.pos, p.dir);
+          else this.effects.spawnEnginePuff(p.pos, _origin, false);
         }
+      }
+
+      // Check swept collision against enemy aircraft & ships BEFORE water/terrain check
+      // (so low shots & drone strafing runs on ship hulls never get eaten by the ocean surface!)
+      let hitPlane = null;
+      let proxDetonate = false;
+      const proxRadius =
+        p.kind === 'bullet' && p.splashRadius > 0 && !p.noProxDetonate ? p.splashRadius * 0.68 : 0;
+      for (const target of aircraftList) {
+        if (!target.alive || target.team === p.team) continue;
+        if (target.submerged) continue; // submarines under water are immune to guns
+        const r = target.def.hitRadius + (p.kind === 'bullet' ? 1.15 : 2.2);
+        const distSq = target.isShip
+          ? target.segmentDistSq(p.prevPos, p.pos)
+          : pointSegmentDistSq(
+              target.position.x,
+              target.position.y,
+              target.position.z,
+              p.prevPos.x,
+              p.prevPos.y,
+              p.prevPos.z,
+              p.pos.x,
+              p.pos.y,
+              p.pos.z
+            );
+        if (distSq <= r * r) {
+          hitPlane = target;
+          break;
+        }
+        if (proxRadius > 0 && distSq <= (target.def.hitRadius + proxRadius) ** 2) {
+          proxDetonate = true;
+          break;
+        }
+      }
+
+      if (hitPlane) {
+        if (p.style === 'cannon') {
+          this.effects.spawnShellImpact(p.pos);
+        } else if (p.style === 'designator') {
+          this.effects.spawnHitSparks(p.pos, 0x94d82d);
+        } else if (p.kind === 'bullet' && p.splashRadius <= 0) {
+          this.effects.spawnHitSparks(p.pos);
+        } else if (p.kind === 'bullet') {
+          this.effects.spawnFlakBurst(p.pos);
+        } else {
+          this.effects.spawnExplosion(p.pos, [0xfff3c4, 0xff922b, 0x3c444c], p.kind === 'rocket' ? 0.92 : 0.65);
+        }
+
+        if (p.markDuration > 0 && typeof hitPlane.applyMark === 'function') {
+          hitPlane.applyMark(p.markDuration);
+        }
+        if (p.designatesTarget && p.owner && p.owner.alive) {
+          p.owner.designatedTarget = hitPlane;
+          p.owner.designatedTimer = 7.5;
+        }
+
+        const dealt = hitPlane.isShip ? Math.round(p.damage * (p.shipDamageMult || 1)) : p.damage;
+        onDamage(p.owner, hitPlane, dealt, p.pos, p.fromDrone);
+
+        if (p.splashRadius > 0) {
+          this._applySplash(p, aircraftList, world, onDamage, onStructureDamage, hitPlane);
+        }
+        this._deactivate(i);
+        continue;
+      } else if (proxDetonate) {
+        this.effects.spawnFlakBurst(p.pos);
+        this._applySplash(p, aircraftList, world, onDamage, onStructureDamage, null);
+        this._deactivate(i);
+        continue;
       }
 
       // Check water / terrain impact
@@ -693,13 +773,17 @@ export class WeaponSystem {
       if (p.pos.y <= groundH) {
         if (p.kind === 'bomb') {
           this.effects.spawnExplosion(p.pos, [0xffffff, 0xf6ad55, 0x3c444c], 1.1);
-          if (p.pos.y <= WORLD.WATER_Y + 1) this.effects.spawnWaterSplash(p.pos, 16);
+          if (p.pos.y <= WORLD.WATER_Y + 1) this.effects.spawnWaterSplash(p.pos, 18);
+        } else if (p.kind === 'rocket' && p.pos.y <= WORLD.WATER_Y + 1) {
+          this.effects.spawnExplosion(p.pos, [0xffffff, 0xff922b, 0x495057], 0.85);
+          this.effects.spawnWaterSplash(p.pos, 14);
         } else if (p.pos.y <= WORLD.WATER_Y + 1) {
-          this.effects.spawnWaterSplash(p.pos, p.kind === 'bullet' ? (p.style === 'cannon' ? 7 : 2) : 8);
+          const splashN = p.kind === 'bullet' ? (p.style === 'cannon' ? (p.splashRadius >= 7 ? 13 : 7) : 2) : 10;
+          this.effects.spawnWaterSplash(p.pos, splashN);
         } else if (p.style === 'cannon') {
           this.effects.spawnShellImpact(p.pos);
         } else if (p.kind !== 'bullet') {
-          this.effects.spawnExplosion(p.pos, [0xf6ad55, 0xa8a498, 0x3c444c], 0.55);
+          this.effects.spawnExplosion(p.pos, [0xf6ad55, 0xa8a498, 0x3c444c], p.kind === 'rocket' ? 0.85 : 0.55);
         }
         if (p.splashRadius > 0) {
           this._applySplash(p, aircraftList, world, onDamage, onStructureDamage);
@@ -738,78 +822,12 @@ export class WeaponSystem {
         } else if (p.kind === 'bullet') {
           this.effects.spawnFlakBurst(p.pos);
         } else {
-          this.effects.spawnExplosion(p.pos, [0xfff3c4, 0xf6ad55, 0x3c444c], 0.6);
+          this.effects.spawnExplosion(p.pos, [0xfff3c4, 0xff922b, 0x3c444c], p.kind === 'rocket' ? 0.92 : 0.65);
         }
         onStructureDamage(p.owner, hitBaseTurret, Math.round(p.damage * p.turretDamageMult), p.pos);
         if (p.splashRadius > 0) {
           this._applySplash(p, aircraftList, world, onDamage, onStructureDamage, null, hitBaseTurret);
         }
-        this._deactivate(i);
-        continue;
-      }
-
-      // Check swept collision against enemy aircraft (plus proximity airburst for Flak/HE cannons)
-      let hitPlane = null;
-      let proxDetonate = false;
-      const proxRadius = p.kind === 'bullet' && p.splashRadius > 0 ? p.splashRadius * 0.68 : 0;
-      for (const target of aircraftList) {
-        if (!target.alive || target.team === p.team) continue;
-        if (target.submerged) continue; // submarines under water are immune to guns
-        const r = target.def.hitRadius + (p.kind === 'bullet' ? 1.15 : 2.2);
-        const distSq = target.isShip
-          ? target.segmentDistSq(p.prevPos, p.pos)
-          : pointSegmentDistSq(
-              target.position.x,
-              target.position.y,
-              target.position.z,
-              p.prevPos.x,
-              p.prevPos.y,
-              p.prevPos.z,
-              p.pos.x,
-              p.pos.y,
-              p.pos.z
-            );
-        if (distSq <= r * r) {
-          hitPlane = target;
-          break;
-        }
-        if (proxRadius > 0 && distSq <= (target.def.hitRadius + proxRadius) ** 2) {
-          proxDetonate = true;
-          break;
-        }
-      }
-
-      if (hitPlane) {
-        if (p.style === 'cannon') {
-          this.effects.spawnShellImpact(p.pos);
-        } else if (p.style === 'designator') {
-          this.effects.spawnHitSparks(p.pos, 0x94d82d);
-        } else if (p.kind === 'bullet' && p.splashRadius <= 0) {
-          this.effects.spawnHitSparks(p.pos);
-        } else if (p.kind === 'bullet') {
-          this.effects.spawnFlakBurst(p.pos);
-        } else {
-          this.effects.spawnExplosion(p.pos, [0xfff3c4, 0xf6ad55, 0x3c444c], 0.6);
-        }
-
-        if (p.markDuration > 0 && typeof hitPlane.applyMark === 'function') {
-          hitPlane.applyMark(p.markDuration);
-        }
-        if (p.designatesTarget && p.owner && p.owner.alive) {
-          p.owner.designatedTarget = hitPlane;
-          p.owner.designatedTimer = 7.5;
-        }
-
-        onDamage(p.owner, hitPlane, p.damage, p.pos, false);
-
-        if (p.splashRadius > 0) {
-          this._applySplash(p, aircraftList, world, onDamage, onStructureDamage, hitPlane);
-        }
-        this._deactivate(i);
-        continue;
-      } else if (proxDetonate) {
-        this.effects.spawnFlakBurst(p.pos);
-        this._applySplash(p, aircraftList, world, onDamage, onStructureDamage, null);
         this._deactivate(i);
         continue;
       }
@@ -847,27 +865,33 @@ export class WeaponSystem {
       if (d.fireCooldown > 0) d.fireCooldown -= dt;
       d.orbitPhase += dt * 2.1;
 
-      // Pick priority target: owner's designated enemy > nearest enemy plane > nearest enemy AA turret
+      // Pick priority target: owner's designated enemy (plane OR ship!) > nearest visible enemy > nearest enemy AA turret
       let targetPos = null;
       let targetVel = _origin;
+      let targetIsShip = false;
       const des = d.owner.designatedTarget;
       if (
         des &&
         des.alive &&
         des.stealthTimer <= 0 &&
-        des.position.distanceToSquared(d.pos) <= (d.range * 1.4) ** 2
+        !(des.isShip && des.submerged) &&
+        !(des.isShip && des.type === 'sub' && des.revealTimer <= 0) &&
+        des.position.distanceToSquared(d.pos) <= (d.range * 1.45) ** 2
       ) {
         targetPos = des.position;
         targetVel = des.velocity;
+        targetIsShip = !!des.isShip;
       } else {
         let bestSq = d.range * d.range;
         for (const enemy of aircraftList) {
           if (!enemy.alive || enemy.team === d.team || enemy.stealthTimer > 0) continue;
+          if (enemy.isShip && (enemy.submerged || (enemy.type === 'sub' && enemy.revealTimer <= 0))) continue;
           const sq = enemy.position.distanceToSquared(d.pos);
           if (sq < bestSq) {
             bestSq = sq;
             targetPos = enemy.position;
             targetVel = enemy.velocity;
+            targetIsShip = !!enemy.isShip;
           }
         }
         if (!targetPos && world?.bases) {
@@ -921,13 +945,14 @@ export class WeaponSystem {
         this.effects.spawnContrail(d.pos);
       }
 
-      // Fire crisp mini-laser bursts at target when in range
+      // Fire crisp mini-laser bursts at target when in range (aims at ship hull center + bypasses light MG armor!)
       if (targetPos && d.fireCooldown <= 0) {
         const distT = d.pos.distanceTo(targetPos);
         if (distT <= d.range) {
           d.fireCooldown = 1 / d.fireRate;
           const bSpd = 520;
           const lead = targetPos.clone().addScaledVector(targetVel, (distT / bSpd) * 0.7);
+          if (targetIsShip) lead.y += 2.8;
           const fireDir = lead.sub(d.pos).normalize();
           this._alloc({
             kind: 'bullet',
@@ -935,7 +960,8 @@ export class WeaponSystem {
             pos: d.pos,
             dir: fireDir,
             speed: bSpd,
-            damage: d.damage,
+            damage: targetIsShip ? Math.max(6, d.damage) : d.damage,
+            fromDrone: true,
             range: d.range + 40,
             scale: [0.22, 0.22, 3.0],
             color: d.team === 1 ? 0x66e3ff : 0xff8787
@@ -1031,6 +1057,9 @@ export class WeaponSystem {
         const dist = Math.max(0, Math.sqrt(dSq) - target.def.hitRadius);
         const falloff = Math.max(0.2, 1 - dist / Math.max(1, p.splashRadius));
         const dmg = Math.max(6, Math.round(p.damage * 0.72 * falloff));
+        if (p.kind === 'bomb' && target.isShip && target.type === 'sub') {
+          target.forceSurface?.(8.5);
+        }
         onDamage(p.owner, target, dmg, p.pos, true);
       }
     }

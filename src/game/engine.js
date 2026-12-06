@@ -17,8 +17,10 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 const _camTarget = new THREE.Vector3();
 const _camDesiredPos = new THREE.Vector3();
 const _camRight = new THREE.Vector3();
+const _camUp = new THREE.Vector3();
 const _worldUp = new THREE.Vector3(0, 1, 0);
 const _toEnemy = new THREE.Vector3();
+const _leadProj = new THREE.Vector3();
 const _toHit = new THREE.Vector3();
 const _shipFx = new THREE.Vector3();
 const wrapCam = (a) => (a > Math.PI ? a - Math.PI * 2 : a < -Math.PI ? a + Math.PI * 2 : a);
@@ -27,36 +29,42 @@ export class GameEngine {
   constructor(container) {
     this.container = container;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.fastMode = false;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.16;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 1, 7200);
 
-    // Post-processing: HDR scene -> selective bloom (only values above 1.0 glow: fire, tracers,
-    // sun, water glints, nav lights) -> tone mapping + sRGB. MSAA keeps voxel edges crisp.
+    // Post-processing: HDR scene -> quarter-res selective bloom -> tone mapping + sRGB.
     const pr = this.renderer.getPixelRatio();
     const composerTarget = new THREE.WebGLRenderTarget(
-      window.innerWidth * pr,
-      window.innerHeight * pr,
-      { type: THREE.HalfFloatType, samples: 4 }
+      Math.floor(window.innerWidth * pr),
+      Math.floor(window.innerHeight * pr),
+      { type: THREE.HalfFloatType, samples: 2 }
     );
     this.composer = new EffectComposer(this.renderer, composerTarget);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      new THREE.Vector2(
+        Math.max(1, Math.floor(window.innerWidth * 0.35)),
+        Math.max(1, Math.floor(window.innerHeight * 0.35))
+      ),
       0.62,
       0.38,
       1.0
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
+    this._fpsFrames = 0;
+    this._fpsTimer = 0;
+    this._fpsValue = 60;
 
     this.world = new World(this.scene);
     this.effects = new VoxelEffects(this.scene);
@@ -85,10 +93,16 @@ export class GameEngine {
     this.playerKillStreak = 0;
     this.lastPlayerKillTime = -99;
 
-    // Camera state
+    // Camera state (plane chase camera smooths relative offset only, anchored to player.position for zero stutter)
     this.camPos = new THREE.Vector3(-220, 170, 260);
     this.camLook = new THREE.Vector3(0, 60, 0);
+    this.camDir = new THREE.Vector3(0, 0, -1);
+    this.camDist = 21;
+    this.camSide = 0;
+    this.camMouseX = 0;
+    this.camMouseY = 0;
     this.camRoll = 0;
+    this.smoothDt = 1 / 60;
     this.orbitAngle = 0.6;
     this.shakeTime = 0;
     this.shakeIntensity = 0;
@@ -97,6 +111,7 @@ export class GameEngine {
     // Input state (direct mouse aiming: crosshair sits directly at mouse pointer)
     this.keys = new Set();
     this.invertY = false;
+    this.sensitivity = 0.82;
     this.mouseDownLeft = false;
     this.mouseDownRight = false;
     this.mousePos = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
@@ -108,6 +123,7 @@ export class GameEngine {
     this.pendingEvade = 0;
     this.scoreboardOpen = false;
     this.lockedTarget = null;
+    this.lockStickyTimer = 0;
 
     this.hud = new HUD({
       onDeploy: (classId, spawnMode) => this._deployPlayer(classId, spawnMode),
@@ -116,6 +132,11 @@ export class GameEngine {
         return this.invertY;
       },
       onToggleMute: () => this.sound.toggleMute(),
+      onToggleQuality: () => this._toggleQualityMode(),
+      onChangeSensitivity: (val) => {
+        this.sensitivity = THREE.MathUtils.clamp(val, 0.4, 1.4);
+        return this.sensitivity;
+      },
       onOpenDeployMenu: () => this._openDeployMenu(),
       onDeployNaval: (unit) => this._deployNaval(unit),
       onRestartMatch: () => this.resetMatch()
@@ -227,11 +248,18 @@ export class GameEngine {
       this.player.setClass(classId);
       this.player.spawn(this.world, effectiveSpawn);
       // Place chase camera immediately behind player to avoid jump
+      this.camDir.copy(this.player.forward).normalize();
+      this.camDist = this.player.classId === 'artillado' ? 25.5 : 20.5;
+      this.camSide = 0;
+      this.camMouseX = 0;
+      this.camMouseY = 0;
+      this.camRoll = 0;
       this.camPos
         .copy(this.player.position)
-        .addScaledVector(this.player.forward, -22)
-        .add(new THREE.Vector3(0, 6.2, 0));
-      this.camLook.copy(this.camPos).addScaledVector(this.player.forward, 340);
+        .addScaledVector(this.camDir, -this.camDist);
+      this.camPos.y += this.player.classId === 'artillado' ? 7.0 : 5.6;
+      this.camLook.copy(this.camPos).addScaledVector(this.camDir, 340);
+      this.camera.up.copy(_worldUp);
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
       this.camera.updateMatrixWorld();
@@ -369,11 +397,13 @@ export class GameEngine {
     this.hud.setNavalMode(true);
     const seatLabel = type === 'destroyer' ? (seat === 'gunner' ? ' · ARTILLERO' : ' · CAPITÁN') : '';
     const extraHint =
-      type === 'boat'
-        ? ' · CAPTURA BASES'
-        : type === 'sub'
-          ? ' · INVISIBLE HASTA ATACAR'
-          : '';
+      type === 'destroyer' && seat === 'captain'
+        ? ' · TANQUE Y ESCOLTA · CLIC DER. ANDANADA · F CARGAS'
+        : type === 'boat'
+          ? ' · CAPTURA BASES · F / CLIC DER. COHETES'
+          : type === 'sub'
+            ? ' · ANTIBUQUE SIGILOSO · F / CLIC DER. SALVA DOBLE'
+            : '';
     this.hud.showToast(`A BORDO: ${ship.def.name.toUpperCase()}${seatLabel}${extraHint}`, 2.1);
   }
 
@@ -416,7 +446,8 @@ export class GameEngine {
       c.boost = false;
     }
     c.firePrimary = this.mouseDownLeft || this.keys.has('Space');
-    c.fireSecondary = s.type === 'destroyer' && (this.mouseDownRight || this.keys.has('KeyF'));
+    c.fireSecondary = s.type === 'destroyer' ? this.keys.has('KeyF') : this.mouseDownRight || this.keys.has('KeyF');
+    c.fireTertiary = s.type === 'destroyer' && this.mouseDownRight;
     if (this.pendingDive && s.type === 'sub') {
       s.wantDive = !s.wantDive;
       // Diving after an attack kicks off a quick vanish (unless locked by radar/sonar!)
@@ -444,6 +475,17 @@ export class GameEngine {
       ? THREE.MathUtils.clamp(this.mouseNorm.y * 0.72 + 0.18, -0.05, 0.85)
       : THREE.MathUtils.clamp(this.mouseNorm.y * 0.28, -0.18, 0.28);
     this.navalCamPitch += (targetPitch - this.navalCamPitch) * Math.min(1, dt * 6);
+  }
+
+  _toggleQualityMode() {
+    this.fastMode = !this.fastMode;
+    const pr = this.fastMode ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.composer.setSize(window.innerWidth, window.innerHeight);
+    this.hud.setQualityLabel(this.fastMode, this._fpsValue);
+    this.hud.showToast(this.fastMode ? 'GRÁFICOS: RÁPIDO (MÁX. FPS)' : 'GRÁFICOS: ALTO', 1.6);
+    return this.fastMode;
   }
 
   _openDeployMenu() {
@@ -479,6 +521,10 @@ export class GameEngine {
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
       this.composer.setSize(window.innerWidth, window.innerHeight);
+      this.bloomPass.setSize(
+        Math.max(1, Math.floor(window.innerWidth * 0.35)),
+        Math.max(1, Math.floor(window.innerHeight * 0.35))
+      );
       this.hud.resize();
     });
 
@@ -505,6 +551,17 @@ export class GameEngine {
       if (e.code === 'KeyM') {
         const muted = this.sound.toggleMute();
         this.hud.setMuteLabel(muted);
+        return;
+      }
+
+      if (e.code === 'KeyG') {
+        this._toggleQualityMode();
+        return;
+      }
+
+      if (e.code === 'KeyN') {
+        const wide = this.hud.toggleRadarZoom();
+        this.hud.showToast(wide ? 'MINIMAPA: VISTA COMPLETA' : 'MINIMAPA: ZOOM TÁCTICO', 1.3);
         return;
       }
 
@@ -559,7 +616,7 @@ export class GameEngine {
 
     window.addEventListener('mousedown', (e) => {
       if (this.mode !== 'flying' && this.mode !== 'naval') return;
-      if (e.target.closest('button')) return;
+      if (e.target.closest('button') || e.target.closest('#settings-popover')) return;
       this.sound.unlock();
       if (e.button === 0) this.mouseDownLeft = true;
       if (e.button === 2) this.mouseDownRight = true;
@@ -603,7 +660,7 @@ export class GameEngine {
         .copy(this.lockedTarget.position)
         .addScaledVector(this.lockedTarget.velocity, tHit);
       if (this.lockedTarget.isShip) leadWorld.y = Math.max(1.8, leadWorld.y + 1.8);
-      const leadProj = leadWorld.clone().project(this.camera);
+      const leadProj = _leadProj.copy(leadWorld).project(this.camera);
       if (leadProj.z < 1) {
         const lx = (leadProj.x * 0.5 + 0.5) * w;
         const ly = (-leadProj.y * 0.5 + 0.5) * h;
@@ -626,17 +683,18 @@ export class GameEngine {
     const ctrl = this.player.controls;
     this._updateMouseAimRay();
 
-    // Crisp, fluid progressive mouse steering (immediate response on small & wide turns!)
+    // Balanced progressive mouse steering (precise fine aim near center, full turn at edges)
     const shapeAxis = (v, exp) => {
-      const dead = 0.024;
+      const dead = 0.032;
       const av = Math.abs(v);
       if (av <= dead) return 0;
-      const scaled = THREE.MathUtils.clamp((av - dead) / (0.82 - dead), 0, 1);
+      const scaled = THREE.MathUtils.clamp((av - dead) / (0.86 - dead), 0, 1);
       return Math.sign(v) * Math.pow(scaled, exp);
     };
 
-    let yaw = -shapeAxis(this.mouseNorm.x, 1.22);
-    let pitch = shapeAxis(this.mouseNorm.y, 1.18) * (this.invertY ? -1 : 1);
+    const sens = this.sensitivity;
+    let yaw = -shapeAxis(this.mouseNorm.x, 1.42) * sens;
+    let pitch = shapeAxis(this.mouseNorm.y, 1.38) * sens * (this.invertY ? -1 : 1);
 
     // Optional arrow key steering support
     if (this.keys.has('ArrowLeft')) yaw = 1;
@@ -664,21 +722,24 @@ export class GameEngine {
     this.pendingEvade = 0;
   }
 
-  _findLockedTarget() {
+  _findLockedTarget(dt = 0.016) {
     const isNaval = this.mode === 'naval' && this.playerShip && this.playerShip.alive;
     const active = isNaval ? this.playerShip : this.player;
     if (!active || !active.alive) return null;
 
     const perks = this.world.getTeamPerks(active.team);
     const isAAGunner = isNaval && active.type === 'destroyer' && active.playerSeat === 'gunner';
+    // Caza can lock enemy aircraft up to 650m (great for its guided missiles & fast intercepts!)
+    const planeLockRange =
+      active.classId === 'caza' ? 650 : active.def.primary.range;
     const maxDist = isNaval
       ? isAAGunner
         ? active.def.aa.range
         : active.type === 'sub'
           ? active.def.torpedo.range
           : active.def.main.range
-      : active.def.primary.range;
-    const minDot = isNaval ? 0.86 : perks.radar ? 0.84 : 0.88;
+      : planeLockRange;
+    const minDot = isNaval ? 0.84 : perks.radar ? 0.78 : 0.8;
 
     let best = null;
     let bestScore = Infinity;
@@ -701,13 +762,37 @@ export class GameEngine {
       if (dot < minDot) continue;
       // In planes, prefer enemy planes slightly when a ship and plane overlap
       const shipBias = !isNaval && u.isShip ? 40 : 0;
-      const score = (1 - dot) * 520 + dist * 0.32 + shipBias;
+      const stickyBonus = u === this.lockedTarget ? -28 : 0;
+      const score = (1 - dot) * 520 + dist * 0.28 + shipBias + stickyBonus;
       if (score < bestScore) {
         bestScore = score;
         best = u;
       }
     }
-    return best;
+
+    if (best) {
+      this.lockStickyTimer = 0.35;
+      return best;
+    }
+
+    // Brief sticky lock so the red lead indicator never flickers out during tight fighter turns
+    if (this.lockedTarget && this.lockedTarget.alive && this.lockStickyTimer > 0) {
+      this.lockStickyTimer -= dt;
+      const u = this.lockedTarget;
+      const hidden = u.stealthTimer > 0 || (u.isShip && u.type === 'sub' && u.revealTimer <= 0);
+      if (!hidden) {
+        _toEnemy.copy(u.position).sub(this.camera.position);
+        const dist = _toEnemy.length();
+        if (dist <= maxDist * 1.08 && dist >= 14) {
+          _toEnemy.divideScalar(dist);
+          if (this.aimRayDir.dot(_toEnemy) > minDot - 0.14) {
+            return u;
+          }
+        }
+      }
+    }
+    this.lockStickyTimer = 0;
+    return null;
   }
 
   _drainTickets(teamId, amount) {
@@ -922,10 +1007,10 @@ export class GameEngine {
     }
   }
 
-  _handleDamage(attacker, victim, damage, hitPos) {
+  _handleDamage(attacker, victim, damage, hitPos, ignoreArmor = false) {
     const now = performance.now() * 0.001;
     const respawnDelay = this.finalPhase ? WORLD.FINAL_PHASE_RESPAWN_TIME : WORLD.RESPAWN_TIME;
-    const destroyed = victim.takeDamage(damage, attacker, now, respawnDelay);
+    const destroyed = victim.takeDamage(damage, attacker, now, respawnDelay, ignoreArmor);
 
     if (attacker && attacker.isPlayer) {
       if (destroyed) {
@@ -1147,46 +1232,56 @@ export class GameEngine {
     }
     if (this.mode === 'flying' && this.player.alive) {
       const p = this.player;
-      // Fluid chase camera with subtle lateral bank slip & gentle horizon roll
-      const distBack = p.classId === 'artillado' ? 25.5 : 20.5;
+      // Anchor chase camera directly to p.position and damp ONLY relative offset vectors
+      // (eliminates world-space lerp rubber-banding / micro-stutter at high airspeeds!)
+      const exp = (k) => 1 - Math.exp(-k * dt);
+      const thr = p.controls.throttle;
+      const isBoost = p.boosting || p.dashTimer > 0;
+      const baseDist = p.classId === 'artillado' ? 25.5 : 20.5;
+      const targetDist = baseDist + (isBoost ? 2.8 : thr > 0.1 ? 1.0 : thr < -0.1 ? -1.4 : 0);
       const heightUp = p.classId === 'artillado' ? 7.0 : 5.6;
 
-      _camDesiredPos
-        .copy(p.position)
-        .addScaledVector(p.forward, -distBack)
-        .addScaledVector(p.right, -p.bank * 2.4);
-      _camDesiredPos.y += heightUp;
-      _camDesiredPos.y = Math.max(4, _camDesiredPos.y);
+      this.camDir.lerp(p.forward, exp(15)).normalize();
+      this.camDist += (targetDist - this.camDist) * exp(7.5);
+      const dodgeTarget =
+        p.rollAnimTimer > 0 ? p.evadeDir * Math.sin((p.rollAnimTimer / 0.58) * Math.PI) * 5.2 : 0;
+      this.camSide += (p.bank * 2.1 + dodgeTarget - this.camSide) * exp(10.5);
+      this.camMouseX += (this.mouseNorm.x - this.camMouseX) * exp(16);
+      this.camMouseY += (this.mouseNorm.y - this.camMouseY) * exp(16);
 
-      this.camPos.lerp(_camDesiredPos, Math.min(1, dt * 16.5));
-
-      _camTarget
-        .copy(this.camPos)
-        .addScaledVector(p.forward, 340)
-        .addScaledVector(p.right, this.mouseNorm.x * 22)
-        .addScaledVector(p.up, this.mouseNorm.y * 14);
-      this.camLook.lerp(_camTarget, Math.min(1, dt * 20));
-
-      // Subtle camera bank tilt along flight axis so tight turns feel fluid in any heading
-      const targetCamRoll = THREE.MathUtils.clamp(p.bank * 0.14, -0.2, 0.2);
-      this.camRoll += (targetCamRoll - this.camRoll) * Math.min(1, dt * 8.5);
-      _camRight.crossVectors(p.forward, _worldUp);
+      _camRight.crossVectors(this.camDir, _worldUp);
       if (_camRight.lengthSq() > 0.001) {
         _camRight.normalize();
-        this.camera.up
-          .copy(_worldUp)
-          .multiplyScalar(Math.cos(this.camRoll))
-          .addScaledVector(_camRight, -Math.sin(this.camRoll))
-          .normalize();
       } else {
-        this.camera.up.copy(_worldUp);
+        _camRight.copy(p.right);
       }
+      _camUp.crossVectors(_camRight, this.camDir).normalize();
+
+      // Directly anchored to p.position on the exact same frame -> zero forward/back jitter!
+      this.camPos
+        .copy(p.position)
+        .addScaledVector(this.camDir, -this.camDist)
+        .addScaledVector(_camRight, -this.camSide);
+      this.camPos.y = Math.max(4, this.camPos.y + heightUp);
+
+      this.camLook
+        .copy(this.camPos)
+        .addScaledVector(this.camDir, 340)
+        .addScaledVector(_camRight, this.camMouseX * 20)
+        .addScaledVector(_camUp, this.camMouseY * 13);
+
+      // Subtle camera bank tilt along flight axis so tight turns feel fluid in any heading
+      const targetCamRoll = THREE.MathUtils.clamp(p.bank * 0.13, -0.18, 0.18);
+      this.camRoll += (targetCamRoll - this.camRoll) * exp(9.0);
+      this.camera.up
+        .copy(_worldUp)
+        .multiplyScalar(Math.cos(this.camRoll))
+        .addScaledVector(_camRight, -Math.sin(this.camRoll))
+        .normalize();
 
       // Subtle dynamic FOV response to S (brake), cruise, W (accelerate), and Shift (boost)
-      const thr = p.controls.throttle;
-      const targetFov =
-        p.boosting || p.dashTimer > 0 ? 74 : thr > 0.1 ? 66 : thr < -0.1 ? 58 : 62;
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
+      const targetFov = isBoost ? 74 : thr > 0.1 ? 66 : thr < -0.1 ? 58 : 62;
+      this.camera.fov += (targetFov - this.camera.fov) * exp(6.5);
       this.camera.updateProjectionMatrix();
 
       this.camera.position.copy(this.camPos);
@@ -1274,25 +1369,33 @@ export class GameEngine {
   }
 
   _loop(now) {
-    const dt = Math.max(0, Math.min(0.05, (now - this.lastFrameTime) / 1000));
+    const rawDt = Math.max(0.001, Math.min(0.05, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
+    // Gently filter Windows rAF timestamp micro-jitter so fast aircraft motion stays glass-smooth
+    if (rawDt < 0.04) {
+      this.smoothDt += (rawDt - this.smoothDt) * 0.32;
+    } else {
+      this.smoothDt = rawDt;
+    }
+    const dt = Math.min(0.035, this.smoothDt);
 
     // 1. Player or Bot Controls
     if (this.mode === 'naval' && this.playerShip && this.playerShip.alive) {
       this.camRoll += (0 - this.camRoll) * Math.min(1, dt * 8);
       this.camera.up.set(0, 1, 0);
       this._applyNavalInput(dt);
-      this.lockedTarget = this._findLockedTarget();
+      this.lockedTarget = this._findLockedTarget(dt);
     } else if (this.playerShip) {
       const c = this.playerShip.controls;
       c.firePrimary = false;
       c.fireSecondary = false;
+      c.fireTertiary = false;
       c.rudder = 0;
       c.boost = false;
     }
     if (this.mode === 'flying' && this.player.alive) {
       this._applyPlayerInput();
-      this.lockedTarget = this._findLockedTarget();
+      this.lockedTarget = this._findLockedTarget(dt);
     } else {
       if (this.mode !== 'naval') this.lockedTarget = null;
       if (this.player.alive) {
@@ -1431,6 +1534,10 @@ export class GameEngine {
           );
         }
       },
+      onNavalRecoil: (amount) => {
+        this.shakeTime = Math.max(this.shakeTime, 0.14);
+        this.shakeIntensity = Math.max(this.shakeIntensity, amount);
+      },
       sound: this.sound,
       listenerPos: this.camera.position,
       matchEnded: this.matchEnded
@@ -1448,8 +1555,8 @@ export class GameEngine {
       dt,
       this.allUnits,
       this.world,
-      (attacker, victim, dmg, pos) => {
-        this._handleDamage(attacker, victim, dmg, pos);
+      (attacker, victim, dmg, pos, ignoreArmor) => {
+        this._handleDamage(attacker, victim, dmg, pos, ignoreArmor);
       },
       (attacker, base, dmg, pos) => {
         this._handleStructureDamage(attacker, base, dmg, pos);
@@ -1581,7 +1688,20 @@ export class GameEngine {
 
     // 7. Camera, Render & HUD
     this._updateCamera(dt);
-    this.composer.render(dt);
+    if (this.fastMode) {
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      this.composer.render(dt);
+    }
+
+    this._fpsFrames++;
+    this._fpsTimer += rawDt;
+    if (this._fpsTimer >= 0.6) {
+      this._fpsValue = Math.round(this._fpsFrames / this._fpsTimer);
+      this._fpsFrames = 0;
+      this._fpsTimer = 0;
+      this.hud.setQualityLabel(this.fastMode, this._fpsValue);
+    }
 
     this.hud.update(dt, {
       tickets: this.tickets,

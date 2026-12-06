@@ -3,12 +3,14 @@ import { AIRCRAFT_CLASSES } from './classes.js';
 import { TEAM, WORLD } from './constants.js';
 import { createAircraftMesh } from './voxelBuilder.js';
 
-// Barrel roll (Q/E): visual spin length and lateral sidestep peak (same 12.5u total as before)
-const ROLL_ANIM_TIME = 0.78;
-const ROLL_JUKE_PEAK = (24 * 0.52 * Math.PI) / (2 * ROLL_ANIM_TIME);
+// Lateral dodge barrel roll (Q/E): crisp ~38u horizontal sidestep + 360 visual roll
+const ROLL_ANIM_TIME = 0.58;
+const ROLL_JUKE_PEAK = (38 * Math.PI) / (2 * ROLL_ANIM_TIME);
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _flightQuat = new THREE.Quaternion();
 const _tmpPos = new THREE.Vector3();
 const _tmpDir = new THREE.Vector3();
+const _latDir = new THREE.Vector3();
 
 export class Aircraft {
   constructor({ id, callsign, team, classId, isPlayer = false, slotIndex = 0, scene }) {
@@ -228,13 +230,13 @@ export class Aircraft {
     _euler.set(this.pitch, this.yaw, visualRoll, 'YXZ');
     this.quaternion.setFromEuler(_euler);
 
-    // Direction basis derived from yaw+pitch (clean flight path decoupled from barrel roll)
+    // Direction basis derived from yaw+pitch (clean flight path decoupled from barrel roll, zero GC allocation)
     _euler.set(this.pitch, this.yaw, this.bank, 'YXZ');
-    const flightQuat = new THREE.Quaternion().setFromEuler(_euler);
+    _flightQuat.setFromEuler(_euler);
 
-    this.forward.set(0, 0, -1).applyQuaternion(flightQuat).normalize();
-    this.right.set(1, 0, 0).applyQuaternion(flightQuat).normalize();
-    this.up.set(0, 1, 0).applyQuaternion(flightQuat).normalize();
+    this.forward.set(0, 0, -1).applyQuaternion(_flightQuat).normalize();
+    this.right.set(1, 0, 0).applyQuaternion(_flightQuat).normalize();
+    this.up.set(0, 1, 0).applyQuaternion(_flightQuat).normalize();
     this.velocity.copy(this.forward).multiplyScalar(this.speed);
 
     this.root.position.copy(this.position);
@@ -545,15 +547,13 @@ export class Aircraft {
     const empSpeedMult = this.empTimer > 0 ? 0.78 : 1.0;
     const brakeTurnMult = ctrl.throttle < -0.1 && def.brakeTurnBonus ? def.brakeTurnBonus : 1.0;
 
-    // Boost logic (EMP jams boost; Base C Fuel Depot perk gives +25% faster boost regeneration!)
-    const wantsBoost = ctrl.boost && this.boostEnergy > 0.08 && this.empTimer <= 0;
+    // Finite tactical boost tank (~6.5s total): NO midair regen — refilled at friendly carriers (or respawn)!
+    const wantsBoost = ctrl.boost && this.boostEnergy > 0.01 && this.empTimer <= 0;
     if (wantsBoost) {
       this.boosting = true;
-      this.boostEnergy = Math.max(0, this.boostEnergy - 0.38 * dt);
+      this.boostEnergy = Math.max(0, this.boostEnergy - (1 / 6.5) * dt);
     } else {
       this.boosting = false;
-      const boostRegen = perks.fuel ? 0.24 : 0.19;
-      this.boostEnergy = Math.min(1, this.boostEnergy + boostRegen * dt);
     }
 
     // Target speed computation
@@ -573,9 +573,9 @@ export class Aircraft {
       def.minSpeed * 0.72,
       (def.boostSpeed + 48) * flowSpeedMult
     );
-    this.speed += (targetSpeed - this.speed) * Math.min(1, (def.accel / 45) * 3.2 * dt);
+    this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-(def.accel / 45) * 3.2 * dt));
 
-    // Smooth, responsive aerodynamic steering (fluid across all aircraft with zero sluggish lockup!)
+    // Smooth, responsive aerodynamic steering (frame-rate independent exponential damping!)
     const speedAgility =
       THREE.MathUtils.clamp(def.cruiseSpeed / Math.max(40, this.speed), 0.85, 1.18) *
       flowTurnMult *
@@ -595,14 +595,14 @@ export class Aircraft {
       pitchScale = THREE.MathUtils.clamp((this.pitch + 1.38) / 0.23, 0, 1);
     }
 
-    const playerTurnBoost = this.isPlayer ? 1.32 : 1.0;
+    const playerTurnBoost = this.isPlayer ? 1.06 : 1.0;
     const targetYawVel = yawCmd * def.yawRate * playerTurnBoost * speedAgility * Math.min(1.45, pitchComp);
-    const targetPitchVel = pitchCmd * def.pitchRate * (this.isPlayer ? 1.18 : 1.0) * speedAgility * pitchScale;
-    const yawSmooth = this.isPlayer ? 10.5 : 6.8;
-    const pitchSmooth = this.isPlayer ? 11.5 : 7.4;
+    const targetPitchVel = pitchCmd * def.pitchRate * (this.isPlayer ? 1.04 : 1.0) * speedAgility * pitchScale;
+    const yawSmooth = this.isPlayer ? 9.5 : 6.8;
+    const pitchSmooth = this.isPlayer ? 10.5 : 7.4;
 
-    this.yawVel += (targetYawVel - this.yawVel) * Math.min(1, dt * yawSmooth);
-    this.pitchVel += (targetPitchVel - this.pitchVel) * Math.min(1, dt * pitchSmooth);
+    this.yawVel += (targetYawVel - this.yawVel) * (1 - Math.exp(-yawSmooth * dt));
+    this.pitchVel += (targetPitchVel - this.pitchVel) * (1 - Math.exp(-pitchSmooth * dt));
 
     this.yaw += this.yawVel * dt;
     this.pitch = THREE.MathUtils.clamp(this.pitch + this.pitchVel * dt, -1.38, 1.38);
@@ -610,7 +610,7 @@ export class Aircraft {
     // Fluid, expressive banking driven by turn velocity + manual A/D roll
     const bankFromTurn = THREE.MathUtils.clamp(this.yawVel / Math.max(0.5, def.yawRate * playerTurnBoost), -1, 1);
     const desiredBank = THREE.MathUtils.clamp(bankFromTurn * 1.12 + ctrl.roll * 0.48, -1.28, 1.28);
-    this.bank += (desiredBank - this.bank) * Math.min(1, def.rollRate * 2.15 * dt);
+    this.bank += (desiredBank - this.bank) * (1 - Math.exp(-def.rollRate * 2.15 * dt));
 
     // Soft combat-area boundary turn-back so nobody flies off into infinity
     const distFromCenter = Math.hypot(this.position.x, this.position.z);
@@ -624,20 +624,23 @@ export class Aircraft {
       this.yaw += THREE.MathUtils.clamp(diff, -1.5 * over * dt, 1.5 * over * dt);
     }
 
-    // Soft ceiling pushdown
+    // Smooth soft ceiling pushdown (never snaps pitch abruptly)
     if (this.position.y > WORLD.MAX_ALTITUDE) {
-      this.pitch = Math.min(this.pitch, -0.18);
+      const overY = Math.min(1, (this.position.y - WORLD.MAX_ALTITUDE) / 35);
+      this.pitchVel -= (0.9 + overY * 1.4) * dt;
+      this.pitch = Math.max(-1.2, this.pitch - (0.35 + overY * 0.65) * dt);
     }
 
     this._syncOrientation();
 
-    // Advance position (+ subtle lateral juke during barrel roll)
+    // Advance position (+ crisp horizontal lateral dodge displacement during Q/E barrel roll!)
     this.position.addScaledVector(this.velocity, dt);
     if (this.rollAnimTimer > 0) {
-      // Same total sidestep as before, but it ramps in and out (sine bell) instead of a hard jerk
       const t = 1 - this.rollAnimTimer / ROLL_ANIM_TIME;
       const juke = ROLL_JUKE_PEAK * Math.sin(Math.PI * t);
-      this.position.addScaledVector(this.right, -this.evadeDir * juke * dt);
+      // Use pure horizontal right vector so Q always dodges cleanly LEFT and E cleanly RIGHT
+      _latDir.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+      this.position.addScaledVector(_latDir, -this.evadeDir * juke * dt);
     }
     this.root.position.copy(this.position);
 
@@ -711,10 +714,10 @@ export class Aircraft {
       }
     }
 
-    // Friendly Aircraft Carriers (Home or Captured) also give fast low-pass repair & boost when skimming deck!
+    // Friendly Aircraft Carriers (Home or Captured) also give fast low-pass repair & boost refill when skimming deck!
     if (this.inSupplyApproach && this.position.y < 68) {
       this.heal(12.0 * dt);
-      this.boostEnergy = Math.min(1, this.boostEnergy + 0.35 * dt);
+      this.boostEnergy = Math.min(1, this.boostEnergy + 0.45 * dt);
       if (this.secondaryCooldown > 0) {
         this.secondaryCooldown = Math.max(0, this.secondaryCooldown - 1.2 * dt);
       }

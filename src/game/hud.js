@@ -6,6 +6,7 @@ import { renderAircraftThumbnails } from './voxelBuilder.js';
 const _proj = new THREE.Vector3();
 const _camForward = new THREE.Vector3();
 const _bombImpact = new THREE.Vector3();
+const _tmpWorld = new THREE.Vector3();
 
 export class HUD {
   constructor(callbacks) {
@@ -49,6 +50,7 @@ export class HUD {
     this.elHpText = document.getElementById('hud-hp-text');
     this.elHpBar = document.getElementById('hud-hp-bar');
     this.elBoostBar = document.getElementById('hud-boost-bar');
+    this.elBoostHint = document.getElementById('hud-boost-hint');
     this.elSecName = document.getElementById('hud-sec-name');
     this.elSecState = document.getElementById('hud-sec-state');
     this.elSecBar = document.getElementById('hud-sec-bar');
@@ -84,10 +86,17 @@ export class HUD {
     this.elEndScoreline = document.getElementById('end-scoreline');
     this.elEndStats = document.getElementById('end-stats');
 
+    this.elHudFps = document.getElementById('hud-fps');
+    this.elBtnSettings = document.getElementById('btn-settings');
+    this.elSettingsPopover = document.getElementById('settings-popover');
+    this.elInputSens = document.getElementById('input-sens');
+    this.elValSens = document.getElementById('val-sens');
+    this.elBtnQuality = document.getElementById('btn-quality');
     this.elBtnInvert = document.getElementById('btn-invert');
     this.elBtnMute = document.getElementById('btn-mute');
     this.elBtnMenu = document.getElementById('btn-menu');
     this.elBtnRestart = document.getElementById('btn-restart');
+    this.radarWideZoom = false;
 
     this.selectedClassId = 'caza';
     this.selectedSpawnMode = 'carrier';
@@ -112,6 +121,7 @@ export class HUD {
     this.elSeatRow = document.getElementById('seat-row');
     this.menuView = 'picker';
     this._availKey = '';
+    this._lastZoneSubHtml = '';
     this.navalMode = false;
 
     this._buildClassCards();
@@ -208,8 +218,9 @@ export class HUD {
       this.elZoneBarFill.style.width = `${Math.abs(activeBase.progress) * 100}%`;
       this.elZoneBarFill.style.background = activeBase.progress >= 0 ? 'var(--blue)' : 'var(--red)';
       if (this.elZoneSub) {
-        this.elZoneSub.innerHTML = `<span>AZUL ${activeBase.blueCount} vs ${activeBase.redCount} ROJO</span><span>ESCOLTA LA ZONA PARA TUS BARCOS Y AVIONES</span>`;
-        this.elZoneSub.classList.remove('hidden');
+        this._setZoneSubHtml(
+          `<span>AZUL ${activeBase.blueCount} vs ${activeBase.redCount} ROJO</span><span>ESCOLTA LA ZONA PARA TUS BARCOS Y AVIONES</span>`
+        );
       }
       return;
     }
@@ -230,8 +241,13 @@ export class HUD {
     this.elZoneBarFill.style.width = `${Math.abs(activeBase.progress) * 100}%`;
     this.elZoneBarFill.style.background = activeBase.progress >= 0 ? 'var(--blue)' : 'var(--red)';
     if (this.elZoneSub) {
-      this.elZoneSub.innerHTML = `<span>AZUL ${activeBase.blueCount} vs ${activeBase.redCount} ROJO</span><span>BARCO CAPTURANDO · ${activeBase.perk.short}</span>`;
-      this.elZoneSub.classList.remove('hidden');
+      const boatPerk =
+        activeBase.owner === TEAM.BLUE && !activeBase.contested
+          ? 'REPARANDO CASCO EN BASE'
+          : 'PRESIÓN EN BASE · COHETES +35%';
+      this._setZoneSubHtml(
+        `<span>AZUL ${activeBase.blueCount} vs ${activeBase.redCount} ROJO</span><span>${boatPerk}</span>`
+      );
     }
   }
 
@@ -279,19 +295,34 @@ export class HUD {
 
   _drawShipPanel(ctx, ship) {
     const isGunner = ship.type === 'destroyer' && ship.playerSeat === 'gunner';
-    const w = 264;
-    const h = ship.type === 'sub' ? 154 : isGunner ? 112 : 136;
+    const w = 276;
+    const h =
+      ship.type === 'sub'
+        ? 178
+        : isGunner
+          ? 112
+          : ship.type === 'destroyer'
+            ? 178
+            : ship.escortShielded
+              ? 156
+              : 136;
     const x = this.width - w - 16;
     const y = this.height - h - 16;
     ctx.save();
-    ctx.fillStyle = 'rgba(13, 24, 36, 0.54)';
+    ctx.fillStyle = 'rgba(13, 24, 36, 0.56)';
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
     ctx.lineWidth = 1;
     ctx.fillRect(x, y, w, h);
     ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
 
     const seat =
-      ship.type === 'destroyer' ? (isGunner ? ' · ARTILLERO' : ' · CAPITÁN') : ship.type === 'boat' ? ' · CAPTURA' : '';
+      ship.type === 'destroyer'
+        ? isGunner
+          ? ' · ARTILLERO'
+          : ' · TANQUE'
+        : ship.type === 'boat'
+          ? ' · CAPTURA'
+          : ' · ANTIBUQUE';
     ctx.font = '700 11px ui-monospace, Consolas, monospace';
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
@@ -316,6 +347,15 @@ export class HUD {
       ctx.fillRect(x + 12, row + 13, (w - 24) * Math.max(0, Math.min(1, pct)), 3);
       row += 24;
     };
+    const badge = (text, color) => {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+      ctx.fillRect(x + 12, row - 2, w - 24, 18);
+      ctx.fillStyle = color;
+      ctx.font = '700 9.2px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(text, x + w * 0.5, row + 2);
+      row += 22;
+    };
 
     bar('CASCO', ship.hp / ship.maxHp, ship.hp < ship.maxHp * 0.35 ? '#ff5c5c' : '#ffffff', `${Math.ceil(ship.hp)} / ${ship.maxHp}`);
     const thr = ship.controls.throttle;
@@ -329,13 +369,19 @@ export class HUD {
     if (ship.type === 'sub') {
       const t = ship.def.torpedo.reload;
       bar('TORPEDO', 1 - ship.torpReload / t, '#74c0fc', ship.torpReload <= 0.05 ? 'LISTO · CLIC' : `${ship.torpReload.toFixed(1)}s`);
+      const st = ship.def.torpedo.salvoReload;
+      bar(
+        'SALVA DOBLE',
+        1 - ship.abilityReload / st,
+        '#ffd43b',
+        ship.abilityReload <= 0.05 ? 'LISTO · F / CLIC DER.' : `${ship.abilityReload.toFixed(1)}s`
+      );
       bar(
         ship.submerged ? 'SUMERGIDO · OXÍGENO' : 'SUPERFICIE · OXÍGENO',
         ship.oxygen,
         ship.oxygen < 0.25 ? '#ff5c5c' : '#74c0fc',
         ship.wantDive ? 'SHIFT EMERGER' : 'SHIFT SUMERGIR'
       );
-      // Clear stealth visibility badge for the submarine pilot
       const hidden = ship.revealTimer <= 0;
       const statusCol = hidden ? '#74c0fc' : ship.revealReason === 'attack' ? '#ffd43b' : '#ff6b6b';
       const statusTxt = hidden
@@ -343,31 +389,46 @@ export class HUD {
         : ship.revealReason === 'attack'
           ? `VISIBLE AL ATACAR · ${ship.revealTimer.toFixed(1)}s`
           : `DETECTADO POR SONAR · ${ship.revealTimer.toFixed(1)}s`;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
-      ctx.fillRect(x + 12, row - 2, w - 24, 18);
-      ctx.fillStyle = statusCol;
-      ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(statusTxt, x + w * 0.5, row + 2);
+      badge(statusTxt, statusCol);
     } else if (isGunner) {
       bar('ANTIAÉREA', 1, '#ffd43b', 'CLIC DISPARAR · Q/E GIRAR');
+    } else if (ship.type === 'destroyer') {
+      bar('TURBO', ship.boostEnergy, '#ffd43b', ship.boosting ? 'ACTIVO' : 'SHIFT IMPULSO');
+      const salvoMax = ship.def.salvo.reload;
+      bar(
+        'ANDANADA PESADA',
+        1 - ship.abilityReload / salvoMax,
+        '#ff922b',
+        ship.abilityReload <= 0.05 ? 'LISTA · CLIC DER.' : `${ship.abilityReload.toFixed(1)}s`
+      );
+      const depMax = ship.def.depth.reload;
+      bar(
+        'CARGAS ANTISUB',
+        1 - ship.depthReload / depMax,
+        '#74c0fc',
+        ship.depthReload <= 0.05 ? 'LISTAS · F' : `${ship.depthReload.toFixed(1)}s`
+      );
+      if (ship.escortedCount > 0) {
+        badge(`ESCOLTA ACTIVA · ${ship.escortedCount} BARCO(S) -25% DAÑO`, '#74c0fc');
+      } else {
+        badge('BLINDAJE TANQUE · PROTEGE BARCOS CERCANOS', 'rgba(255,255,255,0.72)');
+      }
     } else {
       bar('TURBO', ship.boostEnergy, '#ffd43b', ship.boosting ? 'ACTIVO' : 'SHIFT IMPULSO');
-      let ready = 0;
-      let mains = 0;
-      for (const t of ship.turrets) {
-        if (t.kind === 'aa') continue;
-        mains++;
-        ready += Math.max(0, 1 - t.reload / ship.def.main.reload);
+      const rMax = ship.def.rockets.reload;
+      bar(
+        '4 COHETES NAVALES',
+        ship.rocketQueue > 0 ? 1 : 1 - ship.abilityReload / rMax,
+        '#ff922b',
+        ship.rocketQueue > 0
+          ? 'DISPARANDO'
+          : ship.abilityReload <= 0.05
+            ? 'LISTO · F / CLIC DER.'
+            : `${ship.abilityReload.toFixed(1)}s`
+      );
+      if (ship.escortShielded) {
+        badge('ESCOLTADO POR DESTRUCTOR · -25% DAÑO', '#74c0fc');
       }
-      const label = ship.type === 'destroyer' ? 'CAÑONES · CARGAS F' : 'CAÑÓN DE CUBIERTA';
-      const right =
-        ship.type === 'destroyer'
-          ? ship.depthReload > 0
-            ? `CARGAS ${ship.depthReload.toFixed(1)}s`
-            : 'CARGAS LISTAS'
-          : 'CLIC DISPARAR';
-      bar(label, mains ? ready / mains : 0, '#ffd43b', right);
     }
     ctx.restore();
   }
@@ -415,6 +476,28 @@ export class HUD {
     this.elClassNext?.addEventListener('click', () => this.stepClass(1));
     this.elSpawnPrev?.addEventListener('click', () => this.toggleSpawnMode());
     this.elSpawnNext?.addEventListener('click', () => this.toggleSpawnMode());
+    this.elBtnSettings?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.elSettingsPopover?.classList.toggle('hidden');
+    });
+    window.addEventListener('mousedown', (e) => {
+      if (
+        this.elSettingsPopover &&
+        !this.elSettingsPopover.classList.contains('hidden') &&
+        !e.target.closest('#settings-popover') &&
+        !e.target.closest('#btn-settings')
+      ) {
+        this.elSettingsPopover.classList.add('hidden');
+      }
+    });
+    this.elInputSens?.addEventListener('input', () => {
+      const pct = Number(this.elInputSens.value);
+      if (this.elValSens) this.elValSens.textContent = `${pct}%`;
+      this.callbacks.onChangeSensitivity?.(pct / 100);
+    });
+    this.elBtnQuality?.addEventListener('click', () => {
+      this.callbacks.onToggleQuality?.();
+    });
     this.elBtnInvert.addEventListener('click', () => {
       const inv = this.callbacks.onToggleInvert();
       this.setInvertLabel(inv);
@@ -424,6 +507,7 @@ export class HUD {
       this.setMuteLabel(muted);
     });
     this.elBtnMenu.addEventListener('click', () => {
+      this.elSettingsPopover?.classList.add('hidden');
       this.callbacks.onOpenDeployMenu();
     });
     this.elBtnRestart.addEventListener('click', () => {
@@ -446,11 +530,21 @@ export class HUD {
   }
 
   setInvertLabel(inverted) {
-    this.elBtnInvert.textContent = inverted ? 'Eje Y: Inv' : 'Eje Y: Norm';
+    if (this.elBtnInvert) this.elBtnInvert.textContent = inverted ? 'Invertido' : 'Normal';
   }
 
   setMuteLabel(muted) {
-    this.elBtnMute.textContent = muted ? 'Sonido: Off' : 'Sonido: On';
+    if (this.elBtnMute) this.elBtnMute.textContent = muted ? 'Off' : 'On';
+  }
+
+  setQualityLabel(fastMode, fps = 60) {
+    if (this.elHudFps) this.elHudFps.textContent = `${fps} FPS`;
+    if (this.elBtnQuality) this.elBtnQuality.textContent = fastMode ? 'Rápido' : 'Alto';
+  }
+
+  toggleRadarZoom() {
+    this.radarWideZoom = !this.radarWideZoom;
+    return this.radarWideZoom;
   }
 
   selectClass(classId) {
@@ -706,12 +800,21 @@ export class HUD {
   }
 
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.width = window.innerWidth;
     this.height = window.innerHeight;
     this.canvas.width = Math.floor(this.width * dpr);
     this.canvas.height = Math.floor(this.height * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  _setZoneSubHtml(html) {
+    if (!this.elZoneSub) return;
+    if (this._lastZoneSubHtml !== html) {
+      this._lastZoneSubHtml = html;
+      this.elZoneSub.innerHTML = html;
+    }
+    this.elZoneSub.classList.remove('hidden');
   }
 
   update(dt, state) {
@@ -880,6 +983,15 @@ export class HUD {
     this.elHpBar.style.width = `${hpPct}%`;
     this.elHpBar.classList.toggle('low', hpPct < 35);
     this.elBoostBar.style.width = `${player.boostEnergy * 100}%`;
+    if (this.elBoostHint) {
+      if (player.boostEnergy <= 0.02) {
+        this.elBoostHint.textContent = 'RECARGA PORTAAV.';
+        this.elBoostHint.style.color = '#ff8787';
+      } else {
+        this.elBoostHint.textContent = 'SHIFT';
+        this.elBoostHint.style.color = '#ffffff';
+      }
+    }
 
     this.elSecName.textContent = player.def.secondary.name.toUpperCase();
     const secReady = player.secondaryCooldown <= 0.05;
@@ -964,10 +1076,7 @@ export class HUD {
       this.elZoneBarFill.style.width = `${Math.abs(capturingCarrier.progress) * 100}%`;
       this.elZoneBarFill.style.background =
         capturingCarrier.progress >= 0 ? 'var(--blue)' : 'var(--red)';
-      if (this.elZoneSub) {
-        this.elZoneSub.innerHTML = `<span>AZUL ${capturingCarrier.blueCount} vs ${capturingCarrier.redCount} ROJO</span><span>CAPTURA PARA ACTIVAR RECARGA Y VIDA</span>`;
-        this.elZoneSub.classList.remove('hidden');
-      }
+      this._setZoneSubHtml(`<span>AZUL ${capturingCarrier.blueCount} vs ${capturingCarrier.redCount} ROJO</span><span>CAPTURA PARA ACTIVAR RECARGA Y VIDA</span>`);
     } else if (player.inSupplyApproach) {
       this.elZoneBanner.classList.remove('hidden');
       this.elZoneTitle.textContent = 'PORTAAVIONES ALIADO · RECARGA';
@@ -1034,8 +1143,7 @@ export class HUD {
           } else if (activeBase.owner !== TEAM.BLUE || activeBase.progress < 0.99) {
             subRight = 'PASADA BAJA +18% · DERRIBO +25%';
           }
-          this.elZoneSub.innerHTML = `<span>AZUL ${activeBase.blueCount} vs ${activeBase.redCount} ROJO</span><span>${subRight}</span>`;
-          this.elZoneSub.classList.remove('hidden');
+          this._setZoneSubHtml(`<span>AZUL ${activeBase.blueCount} vs ${activeBase.redCount} ROJO</span><span>${subRight}</span>`);
         }
       } else {
         this.elZoneBanner.classList.add('hidden');
@@ -1183,11 +1291,9 @@ export class HUD {
     ctx.textBaseline = 'middle';
     ctx.fillText(`${kmh}`, tagX + tagW * 0.5, py + 0.5);
 
-    // Top / Bottom key cues
+    // Top / Bottom key cues (no expensive per-frame canvas shadowBlur)
     ctx.font = '700 10px ui-monospace, Consolas, monospace';
     ctx.textAlign = 'left';
-    ctx.shadowColor = 'rgba(10, 20, 30, 0.85)';
-    ctx.shadowBlur = 5;
     if (isBoosting) {
       ctx.fillStyle = '#ffd43b';
       ctx.fillText('SHIFT ▲▲', x - 2, topY - 10);
@@ -1213,9 +1319,9 @@ export class HUD {
   _drawBaseMarkers(ctx, world, player, camera) {
     const pad = 42;
     for (const b of world.bases) {
-      const markerWorld = b.beaconPos.clone();
-      markerWorld.y += 76;
-      const p = this._projectToScreen(markerWorld, camera);
+      _tmpWorld.copy(b.beaconPos);
+      _tmpWorld.y += 76;
+      const p = this._projectToScreen(_tmpWorld, camera);
       const dist = Math.round(player.position.distanceTo(b.position));
 
       let sx = p.x;
@@ -1300,9 +1406,9 @@ export class HUD {
       const isNeutral = c.owner === TEAM.NEUTRAL;
       if (!c.capturable && !isFriendly) continue;
 
-      const mPos = c.position.clone();
-      mPos.y += 46;
-      const p = this._projectToScreen(mPos, camera);
+      _tmpWorld.copy(c.position);
+      _tmpWorld.y += 46;
+      const p = this._projectToScreen(_tmpWorld, camera);
       const dist = Math.round(player.position.distanceTo(c.position));
       if (!isFriendly && dist > 1050) continue;
 
@@ -1350,6 +1456,7 @@ export class HUD {
       if (player.type === 'sub') return player.def.torpedo.range;
       return 500;
     }
+    if (player.classId === 'caza' && player.ordnance > 0) return 650;
     return player.def?.primary?.range || 480;
   }
 
@@ -1377,16 +1484,15 @@ export class HUD {
       }
 
       const dist = player.position.distanceTo(a.position);
+      const isLocked = a === lockedTarget;
       const maxRange = isEnemy ? fireRange : isShip ? 360 : 320;
-      if (dist > maxRange) continue;
+      if (!isLocked && dist > maxRange) continue;
 
-      const worldPos = a.position.clone();
-      if (isShip) worldPos.y += a.type === 'destroyer' ? 12 : a.type === 'boat' ? 9 : 6;
-      const p = this._projectToScreen(worldPos, camera);
+      _tmpWorld.copy(a.position);
+      if (isShip) _tmpWorld.y += a.type === 'destroyer' ? 12 : a.type === 'boat' ? 9 : 6;
+      const p = this._projectToScreen(_tmpWorld, camera);
       if (!p.inFront) continue;
       if (p.x < -20 || p.x > this.width + 20 || p.y < -20 || p.y > this.height + 20) continue;
-
-      const isLocked = a === lockedTarget;
 
       ctx.save();
       ctx.translate(p.x, p.y);
@@ -1423,9 +1529,10 @@ export class HUD {
             ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'top';
-            ctx.shadowColor = 'rgba(10, 20, 30, 0.85)';
-            ctx.shadowBlur = 4;
             const tag = isDestr ? 'DESTRUCTOR' : a.type === 'boat' ? 'BARCO' : 'SUBMARINO';
+            ctx.lineWidth = 2.5;
+            ctx.strokeStyle = 'rgba(10, 20, 30, 0.72)';
+            ctx.strokeText(`${tag} ${Math.round(dist)}m`, 0, 8);
             ctx.fillStyle = '#ffffff';
             ctx.fillText(`${tag} ${Math.round(dist)}m`, 0, 8);
           }
@@ -1475,10 +1582,12 @@ export class HUD {
         if (isLocked) {
           ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
           ctx.textAlign = 'center';
-          ctx.shadowColor = 'rgba(10, 20, 30, 0.75)';
-          ctx.shadowBlur = 4;
+          const txt = `${a.def.name.toUpperCase()} ${Math.round(dist)}m`;
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = 'rgba(10, 20, 30, 0.72)';
+          ctx.strokeText(txt, 0, size + 12);
           ctx.fillStyle = '#ffffff';
-          ctx.fillText(`${a.def.name.toUpperCase()} ${Math.round(dist)}m`, 0, size + 12);
+          ctx.fillText(txt, 0, size + 12);
         }
       } else {
         // Subtle minimalist ally chevron so sky never looks cluttered
@@ -1540,25 +1649,30 @@ export class HUD {
           : player.def.primary.speed;
       const dist = player.position.distanceTo(lockedTarget.position);
       const tHit = dist / projSpeed;
-      const leadWorld = lockedTarget.position
-        .clone()
+      const leadWorld = _tmpWorld
+        .copy(lockedTarget.position)
         .addScaledVector(lockedTarget.velocity, tHit);
       if (lockedTarget.isShip) leadWorld.y = Math.max(1.8, leadWorld.y + 1.8);
       const leadScreen = this._projectToScreen(leadWorld, camera);
 
       if (leadScreen.inFront) {
         const r = leadAssistActive ? 8.5 : 7.5;
-        const col = leadAssistActive ? '#ff3b1f' : 'rgba(224, 49, 49, 0.9)';
+        const col = leadAssistActive ? '#ff3b1f' : '#e03131';
         ctx.save();
         ctx.translate(leadScreen.x, leadScreen.y);
-        ctx.shadowColor = 'rgba(12, 22, 34, 0.5)';
-        ctx.shadowBlur = 3;
-        ctx.strokeStyle = col;
-        ctx.lineWidth = leadAssistActive ? 1.35 : 1.1;
+        ctx.strokeStyle = 'rgba(11, 20, 30, 0.82)';
+        ctx.lineWidth = 3.0;
         ctx.beginPath();
         ctx.arc(0, 0, r, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = leadAssistActive ? 1.45 : 1.2;
+        ctx.stroke();
 
+        ctx.fillStyle = 'rgba(11, 20, 30, 0.85)';
+        ctx.beginPath();
+        ctx.arc(0, 0, 2.3, 0, Math.PI * 2);
+        ctx.fill();
         ctx.fillStyle = col;
         ctx.beginPath();
         ctx.arc(0, 0, 1.35, 0, Math.PI * 2);
@@ -1567,7 +1681,7 @@ export class HUD {
       }
     }
 
-    // 2. Wingline architectural hairline reticle (thin segmented precision ring + cardinal hair ticks + pinpoint dot)
+    // 2. Wingline architectural hairline reticle with crisp dark-ink backing so it pops over clouds & bright sky
     const pad = 22;
     const rawCx = mousePos ? mousePos.x : this.width * 0.5;
     const rawCy = mousePos ? mousePos.y : this.height * 0.5;
@@ -1580,22 +1694,24 @@ export class HUD {
     const pullDy = cy - midY;
     const pullDist = Math.hypot(pullDx, pullDy);
 
-    const mainCol = leadAssistActive ? '#ff3b1f' : 'rgba(255, 255, 255, 0.92)';
-    const tickCol = leadAssistActive ? 'rgba(255, 59, 31, 0.85)' : 'rgba(255, 255, 255, 0.62)';
-    const softShadow = 'rgba(12, 22, 34, 0.55)';
+    const mainCol = leadAssistActive ? '#ff3b1f' : '#ffffff';
+    const tickCol = leadAssistActive ? '#ff3b1f' : '#ffffff';
+    const inkCol = 'rgba(11, 20, 30, 0.85)';
 
     // Delicate architectural hair-dots leading from screen center when steering far off-axis
     if (pullDist > 85) {
       const fade = THREE.MathUtils.clamp((pullDist - 85) / 105, 0, 1);
       ctx.save();
-      ctx.shadowColor = softShadow;
-      ctx.shadowBlur = 3;
       for (let i = 1; i <= 3; i++) {
         const t = 0.3 + i * 0.17;
         const bx = midX + pullDx * t;
         const by = midY + pullDy * t;
-        const r = 1.0 + i * 0.35;
-        ctx.globalAlpha = fade * (0.24 + i * 0.16);
+        const r = 1.1 + i * 0.35;
+        ctx.globalAlpha = fade * (0.38 + i * 0.18);
+        ctx.fillStyle = inkCol;
+        ctx.beginPath();
+        ctx.arc(bx, by, r + 0.9, 0, Math.PI * 2);
+        ctx.fill();
         ctx.fillStyle = mainCol;
         ctx.beginPath();
         ctx.arc(bx, by, r, 0, Math.PI * 2);
@@ -1614,26 +1730,26 @@ export class HUD {
     const ringR = (leadAssistActive ? 12 : 14.5) + firingKick;
 
     ctx.save();
-    ctx.shadowColor = softShadow;
-    ctx.shadowBlur = 3;
 
-    // 4 thin segmented arcs (fine 1.15px hairline matching Wingline's architectural UI)
-    ctx.strokeStyle = mainCol;
-    ctx.lineWidth = leadAssistActive ? 1.35 : 1.1;
-    const gap = 0.24; // clean cardinal breaks
+    // 4 thin segmented arcs with crisp dark-ink halo so it stays legible over white clouds & bright ocean
+    const gap = 0.24;
+    ctx.beginPath();
     for (let q = 0; q < 4; q++) {
       const start = q * (Math.PI * 0.5) + gap;
       const end = (q + 1) * (Math.PI * 0.5) - gap;
-      ctx.beginPath();
+      ctx.moveTo(Math.cos(start) * ringR, Math.sin(start) * ringR);
       ctx.arc(0, 0, ringR, start, end);
-      ctx.stroke();
     }
+    ctx.strokeStyle = inkCol;
+    ctx.lineWidth = 2.9;
+    ctx.stroke();
+    ctx.strokeStyle = mainCol;
+    ctx.lineWidth = leadAssistActive ? 1.45 : 1.2;
+    ctx.stroke();
 
-    // 4 ultra-thin cardinal hairline ticks (matching .hair-rule style)
-    ctx.strokeStyle = tickCol;
-    ctx.lineWidth = 1.0;
-    const tIn = ringR - 2.2;
-    const tOut = ringR + 2.6;
+    // 4 thin cardinal hairline ticks with matching dark contrast backing
+    const tIn = ringR - 2.3;
+    const tOut = ringR + 2.8;
     ctx.beginPath();
     ctx.moveTo(0, -tIn);
     ctx.lineTo(0, -tOut);
@@ -1643,14 +1759,17 @@ export class HUD {
     ctx.lineTo(-tOut, 0);
     ctx.moveTo(tIn, 0);
     ctx.lineTo(tOut, 0);
+    ctx.strokeStyle = inkCol;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+    ctx.strokeStyle = tickCol;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
 
     // Subtle architectural corner brackets (.cta-corner echo) when lead-assist locks on
     if (leadAssistActive) {
       const c = ringR + 4.5;
       const arm = 4;
-      ctx.strokeStyle = '#ff3b1f';
-      ctx.lineWidth = 1.15;
       ctx.beginPath();
       // Top-left corner
       ctx.moveTo(-c, -c + arm);
@@ -1660,13 +1779,23 @@ export class HUD {
       ctx.moveTo(c - arm, c);
       ctx.lineTo(c, c);
       ctx.lineTo(c, c - arm);
+      ctx.strokeStyle = inkCol;
+      ctx.lineWidth = 2.7;
+      ctx.stroke();
+      ctx.strokeStyle = '#ff3b1f';
+      ctx.lineWidth = 1.25;
       ctx.stroke();
     }
 
-    // Crisp pinpoint center dot
+    // Crisp pinpoint center dot with dark contrast ring
+    const dotR = leadAssistActive ? 1.8 : 1.55;
+    ctx.fillStyle = inkCol;
+    ctx.beginPath();
+    ctx.arc(0, 0, dotR + 1.0, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = mainCol;
     ctx.beginPath();
-    ctx.arc(0, 0, leadAssistActive ? 1.7 : 1.45, 0, Math.PI * 2);
+    ctx.arc(0, 0, dotR, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
@@ -1680,8 +1809,6 @@ export class HUD {
         const alpha = Math.min(1, norm * 1.4);
         const a = arc.angle;
 
-        ctx.shadowColor = 'rgba(20, 10, 10, 0.4)';
-        ctx.shadowBlur = 3;
         ctx.strokeStyle = `rgba(255, 59, 31, ${alpha.toFixed(3)})`;
         ctx.lineWidth = 1.8;
         ctx.beginPath();
@@ -1767,78 +1894,111 @@ export class HUD {
   }
 
   _drawRadar(ctx, world, aircraftList, player, torpedoes = null) {
-    const size = 164;
+    const size = 196;
     const rx = 16 + size * 0.5;
     const ry = this.height - 16 - size * 0.5;
     const r = size * 0.5;
     const perks = world.getTeamPerks?.(player.team);
     const hasRadarPerk = !!perks?.radar;
-    const worldRange = hasRadarPerk ? 2100 : 1580;
+    const worldRange = this.radarWideZoom ? 2350 : hasRadarPerk ? 1820 : 1380;
     if (this.elRadarLabel) {
-      this.elRadarLabel.textContent = hasRadarPerk
-        ? 'RADAR+ (FARO) · TAB MARCADOR'
-        : 'RADAR · TAB MARCADOR';
+      const modeTag = this.radarWideZoom ? 'MAPA' : hasRadarPerk ? 'RADAR+' : 'RADAR';
+      this.elRadarLabel.textContent = `${modeTag} · N ZOOM · TAB`;
     }
 
     ctx.save();
     ctx.translate(rx, ry);
 
-    // Lightweight translucent radar frame matching the clean HUD
-    ctx.fillStyle = 'rgba(13, 24, 36, 0.44)';
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+    // Clean Wingline architectural radar frame
+    ctx.fillStyle = 'rgba(11, 22, 34, 0.62)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
     ctx.lineWidth = 1;
     ctx.fillRect(-r, -r, size, size);
-    ctx.strokeRect(-r, -r, size, size);
+    ctx.strokeRect(-r + 0.5, -r + 0.5, size - 1, size - 1);
+
+    // Subtle corner ticks matching Wingline UI
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-r, -r + 7); ctx.lineTo(-r, -r); ctx.lineTo(-r + 7, -r);
+    ctx.moveTo(r - 7, r); ctx.lineTo(r, r); ctx.lineTo(r, r - 7);
+    ctx.stroke();
 
     // Clip to radar box
     ctx.beginPath();
     ctx.rect(-r + 1, -r + 1, size - 2, size - 2);
     ctx.clip();
 
-    // Subtle range rings & crosshairs
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    // Rotate relative to player heading so "UP" on radar is always ahead
+    const cosY = Math.cos(player.yaw);
+    const sinY = Math.sin(player.yaw);
+    const scale = r / worldRange;
+    const toRadar = (wx, wz) => {
+      const dx = wx - player.position.x;
+      const dz = wz - player.position.z;
+      const lx = dx * cosY - dz * sinY;
+      const lz = dx * sinY + dz * cosY;
+      return { x: lx * scale, y: lz * scale };
+    };
+
+    // 1. Subtle island terrain silhouettes so boats & planes read geography instantly!
+    if (world.colliders) {
+      ctx.fillStyle = 'rgba(226, 212, 174, 0.2)';
+      ctx.strokeStyle = 'rgba(247, 225, 160, 0.28)';
+      ctx.lineWidth = 1;
+      for (const col of world.colliders) {
+        if (col.r < 18) continue; // skip tiny rocks/buildings; draw actual island footprints
+        const pt = toRadar(col.x, col.z);
+        const rad = col.r * scale;
+        if (Math.abs(pt.x) > r + rad || Math.abs(pt.y) > r + rad) continue;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(2.5, rad), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // 2. Subtle forward view cone
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, r * 1.15, -Math.PI * 0.5 - 0.5, -Math.PI * 0.5 + 0.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // 3. Subtle grid rings, crosshairs & live firing-range hairline ring
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.48, 0, Math.PI * 2);
-    ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
+    ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2);
+    ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
     ctx.moveTo(-r, 0);
     ctx.lineTo(r, 0);
     ctx.moveTo(0, -r);
     ctx.lineTo(0, r);
     ctx.stroke();
 
-    // Rotate relative to player heading so "UP" on radar is always ahead!
-    const cosY = Math.cos(player.yaw);
-    const sinY = Math.sin(player.yaw);
-    const toRadar = (wx, wz) => {
-      const dx = wx - player.position.x;
-      const dz = wz - player.position.z;
-      // Local right = (cosY, -sinY), local forward = (-sinY, -cosY)
-      const lx = dx * cosY - dz * sinY;
-      const lz = dx * sinY + dz * cosY; // negative is ahead
-      return {
-        x: (lx / worldRange) * r,
-        y: (lz / worldRange) * r
-      };
-    };
+    const fireR = this._getFiringRange(player) * scale;
+    if (fireR > 10 && fireR < r * 0.95) {
+      ctx.strokeStyle = 'rgba(116, 192, 252, 0.34)';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.arc(0, 0, fireR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
-    // Draw ALL 6 Aircraft Carriers on radar (2 Home Carriers + 4 Capturable Fleet Carriers!)
+    // 4. Draw Aircraft Carriers on radar (Home + Capturable Fleet Carriers)
     for (const c of world.carriers || []) {
       const isOwn = c.owner === player.team;
       const isNeutral = c.owner === TEAM.NEUTRAL;
       const isEnemyHome = !c.capturable && !isOwn;
       const pt = toRadar(c.position.x, c.position.z);
-      const bx = Math.max(-r + 10, Math.min(r - 10, pt.x));
-      const by = Math.max(-r + 10, Math.min(r - 10, pt.y));
+      const bx = Math.max(-r + 11, Math.min(r - 11, pt.x));
+      const by = Math.max(-r + 11, Math.min(r - 11, pt.y));
 
-      const col = isOwn
-        ? '#12b886'
-        : isNeutral
-          ? '#94a3b8'
-          : '#e03131';
-
+      const col = isOwn ? '#12b886' : isNeutral ? '#94a3b8' : '#e03131';
       ctx.save();
-      // Crisp naval carrier rectangle with "+" (or "×" for restricted enemy home carrier)
       ctx.fillStyle = col;
       ctx.fillRect(bx - 6.5, by - 4.5, 13, 9);
       ctx.fillStyle = '#ffffff';
@@ -1849,37 +2009,52 @@ export class HUD {
       ctx.restore();
     }
 
-    // Draw capture bases A, B, C
+    // 5. Draw capture bases A-D with live capture progress arc
     for (const b of world.bases) {
       const pt = toRadar(b.position.x, b.position.z);
-      const bx = Math.max(-r + 10, Math.min(r - 10, pt.x));
-      const by = Math.max(-r + 10, Math.min(r - 10, pt.y));
+      const bx = Math.max(-r + 11, Math.min(r - 11, pt.x));
+      const by = Math.max(-r + 11, Math.min(r - 11, pt.y));
       const col = b.contested
-        ? '#d98218'
+        ? '#f59f00'
         : b.owner === TEAM.BLUE
-        ? '#2563a6'
+        ? '#228be6'
         : b.owner === TEAM.RED
-        ? '#c93b32'
+        ? '#e03131'
         : '#64748b';
 
-      // Capture radius circle
+      // Capture zone outline
+      const capR = Math.max(8, b.radius * scale);
       ctx.strokeStyle = col;
-      ctx.globalAlpha = 0.25;
+      ctx.globalAlpha = 0.28;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, (b.radius / worldRange) * r, 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y, capR, 0, Math.PI * 2);
       ctx.stroke();
       ctx.globalAlpha = 1;
 
+      // Live capture progress ring around badge when being captured/neutralized
+      const prog = Math.abs(b.progress);
+      if (prog > 0.02 && prog < 0.99) {
+        ctx.strokeStyle = b.progress >= 0 ? '#74c0fc' : '#ff6b6b';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(bx, by, 9.5, -Math.PI * 0.5, -Math.PI * 0.5 + prog * Math.PI * 2);
+        ctx.stroke();
+      }
+
       ctx.fillStyle = col;
-      ctx.fillRect(bx - 6, by - 6, 12, 12);
+      ctx.fillRect(bx - 6.5, by - 6.5, 13, 13);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.lineWidth = 0.8;
+      ctx.strokeRect(bx - 6.5, by - 6.5, 13, 13);
       ctx.fillStyle = '#ffffff';
-      ctx.font = '700 9px ui-monospace, Consolas, monospace';
+      ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(b.id, bx, by + 0.5);
     }
 
-    // Draw planes & naval forces with distinct icons (unrevealed enemy submarines stay hidden!)
+    // 6. Draw planes (directional triangles!) & naval forces (distinct icons; unrevealed enemy subs stay hidden)
     const pulseSec = performance.now() * 0.001;
     for (const a of aircraftList) {
       if (!a.alive || a === player) continue;
@@ -1887,7 +2062,7 @@ export class HUD {
         continue;
       }
       const pt = toRadar(a.position.x, a.position.z);
-      if (Math.abs(pt.x) > r - 3 || Math.abs(pt.y) > r - 3) continue;
+      if (Math.abs(pt.x) > r - 4 || Math.abs(pt.y) > r - 4) continue;
 
       if (a.isShip) {
         const col = a.team === TEAM.BLUE ? '#74c0fc' : '#ff6b6b';
@@ -1897,44 +2072,50 @@ export class HUD {
           ctx.fillStyle = col;
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 1;
-          ctx.fillRect(-4.5, -2.5, 9, 5);
-          ctx.strokeRect(-4.5, -2.5, 9, 5);
+          ctx.fillRect(-5, -2.6, 10, 5.2);
+          ctx.strokeRect(-5, -2.6, 10, 5.2);
         } else if (a.type === 'boat') {
           ctx.fillStyle = col;
           ctx.beginPath();
-          ctx.moveTo(0, -4);
-          ctx.lineTo(4, 0);
-          ctx.lineTo(0, 4);
-          ctx.lineTo(-4, 0);
+          ctx.moveTo(0, -4.2);
+          ctx.lineTo(4.2, 0);
+          ctx.lineTo(0, 4.2);
+          ctx.lineTo(-4.2, 0);
           ctx.closePath();
           ctx.fill();
         } else {
           // Submarine: pulsing ring + core dot in team color
-          const pr = 4.5 + Math.sin(pulseSec * 7) * 1.4;
+          const pr = 4.8 + Math.sin(pulseSec * 7) * 1.4;
           ctx.strokeStyle = col;
-          ctx.lineWidth = 1.2;
+          ctx.lineWidth = 1.25;
           ctx.beginPath();
           ctx.arc(0, 0, pr, 0, Math.PI * 2);
           ctx.stroke();
           ctx.fillStyle = col;
           ctx.beginPath();
-          ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+          ctx.arc(0, 0, 2.3, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
       } else {
-        ctx.fillStyle = a.team === TEAM.BLUE ? '#74c0fc' : '#ff6b6b';
-        if (a.team === TEAM.RED) {
-          ctx.fillRect(pt.x - 2.2, pt.y - 2.2, 4.4, 4.4);
-        } else {
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        // Directional aircraft triangle oriented to its heading relative to the player!
+        const relYaw = -(a.yaw - player.yaw);
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(relYaw);
+        ctx.fillStyle = a.team === TEAM.BLUE ? '#74c0fc' : '#ff5252';
+        ctx.beginPath();
+        ctx.moveTo(0, -3.8);
+        ctx.lineTo(2.8, 3.0);
+        ctx.lineTo(0, 1.5);
+        ctx.lineTo(-2.8, 3.0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
       }
     }
 
-    // Draw active enemy torpedoes nearby on naval radar
+    // 7. Draw active enemy torpedoes nearby on naval radar
     if (torpedoes) {
       for (const t of torpedoes) {
         if (!t.active || t.team === player.team) continue;
@@ -1945,13 +2126,13 @@ export class HUD {
       }
     }
 
-    // Crisp white player chevron at center
+    // 8. Crisp white player chevron at center
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.moveTo(0, -6);
-    ctx.lineTo(4.5, 5);
-    ctx.lineTo(0, 2.5);
-    ctx.lineTo(-4.5, 5);
+    ctx.moveTo(0, -6.5);
+    ctx.lineTo(4.8, 5);
+    ctx.lineTo(0, 2.4);
+    ctx.lineTo(-4.8, 5);
     ctx.closePath();
     ctx.fill();
 

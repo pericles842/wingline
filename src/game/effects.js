@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { PALETTE, WORLD } from './constants.js';
 
-const MAX_SOLID = 2400;
-const MAX_FIRE = 1800;
-const MAX_FLASH_LIGHTS = 6;
+const MAX_SOLID = 1000;
+const MAX_FIRE = 700;
+const MAX_FLASH_LIGHTS = 1;
 
 const _cStart = new THREE.Color();
 const _cMid = new THREE.Color();
@@ -15,11 +15,9 @@ export class VoxelEffects {
     this.scene = scene;
     const geo = new THREE.BoxGeometry(1, 1, 1);
 
-    // 1. Shaded solid voxel particles (aircraft debris, smoke, water spray, contrails)
-    const solidMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.72,
-      metalness: 0.06
+    // 1. Shaded solid voxel particles (fast Lambert shading instead of heavy PBR on 1000 smoke/debris cubes)
+    const solidMat = new THREE.MeshLambertMaterial({
+      color: 0xffffff
     });
     this.solidMesh = new THREE.InstancedMesh(geo, solidMat, MAX_SOLID);
     this.solidMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -431,6 +429,46 @@ export class VoxelEffects {
     });
   }
 
+  // Fiery booster flame + thick curling white-grey smoke ribbon for naval & air rockets
+  spawnRocketTrail(pos, dir) {
+    this._allocFire({
+      x: pos.x - dir.x * 1.1,
+      y: pos.y - dir.y * 1.1,
+      z: pos.z - dir.z * 1.1,
+      vx: -dir.x * 6 + (Math.random() - 0.5) * 3,
+      vy: -dir.y * 6 + (Math.random() - 0.5) * 3,
+      vz: -dir.z * 6 + (Math.random() - 0.5) * 3,
+      vrx: 8,
+      vry: 8,
+      size: 1.05,
+      endSize: 0.12,
+      maxLife: 0.22,
+      gravity: 0,
+      drag: 0.9,
+      colorShift: true,
+      c0: 0xfff8cc,
+      c1: 0xff922b,
+      c2: 0xd9380d
+    });
+    this._allocSolid({
+      x: pos.x - dir.x * 2.1 + (Math.random() - 0.5) * 0.45,
+      y: pos.y - dir.y * 2.1 + (Math.random() - 0.5) * 0.45,
+      z: pos.z - dir.z * 2.1 + (Math.random() - 0.5) * 0.45,
+      vx: (Math.random() - 0.5) * 2.5,
+      vy: 1.4 + Math.random() * 1.6,
+      vz: (Math.random() - 0.5) * 2.5,
+      vrx: (Math.random() - 0.5) * 3,
+      vry: (Math.random() - 0.5) * 3,
+      size: 0.55,
+      peak: 1.35 + Math.random() * 0.4,
+      endSize: 0.1,
+      maxLife: 0.72 + Math.random() * 0.25,
+      gravity: 1.1,
+      drag: 0.94,
+      color: Math.random() > 0.45 ? 0xdbe3eb : 0xb2becb
+    });
+  }
+
   // Heavy 37mm shell: hot core spark + curling grey smoke that lingers behind it
   spawnShellTrail(pos, dir) {
     this._allocFire({
@@ -671,6 +709,67 @@ export class VoxelEffects {
   }
 
   spawnMuzzleFlash(pos, vel, style = 'default') {
+    if (style === 'naval') {
+      // Dramatic naval cannon / rocket launch blast: white-gold flash + billowing smoke + hot sparks
+      this._allocFire({
+        x: pos.x,
+        y: pos.y,
+        z: pos.z,
+        vx: vel.x * 0.4,
+        vy: vel.y * 0.4 + 1.5,
+        vz: vel.z * 0.4,
+        vrx: 5,
+        vry: 5,
+        size: 2.35,
+        endSize: 0.35,
+        maxLife: 0.11,
+        gravity: 0,
+        drag: 0.92,
+        colorShift: true,
+        c0: 0xffffff,
+        c1: 0xffd43b,
+        c2: 0xe8590c
+      });
+      for (let i = 0; i < 3; i++) {
+        this._allocSolid({
+          x: pos.x + (Math.random() - 0.5) * 1.4,
+          y: pos.y + (Math.random() - 0.5) * 1.0,
+          z: pos.z + (Math.random() - 0.5) * 1.4,
+          vx: vel.x * 0.5 + (Math.random() - 0.5) * 8,
+          vy: 2.5 + Math.random() * 4.5,
+          vz: vel.z * 0.5 + (Math.random() - 0.5) * 8,
+          vrx: (Math.random() - 0.5) * 3,
+          vry: (Math.random() - 0.5) * 3,
+          size: 0.85,
+          peak: 2.1 + Math.random() * 0.6,
+          endSize: 0.14,
+          maxLife: 0.6 + Math.random() * 0.22,
+          gravity: 1.4,
+          drag: 0.93,
+          color: i === 0 ? 0xd9e1e8 : 0x9aa6b2
+        });
+      }
+      for (let i = 0; i < 4; i++) {
+        this._allocFire({
+          x: pos.x,
+          y: pos.y,
+          z: pos.z,
+          vx: vel.x * 0.5 + (Math.random() - 0.5) * 26,
+          vy: 4 + Math.random() * 14,
+          vz: vel.z * 0.5 + (Math.random() - 0.5) * 26,
+          size: 0.55 + Math.random() * 0.35,
+          endSize: 0.06,
+          maxLife: 0.22 + Math.random() * 0.12,
+          gravity: -22,
+          drag: 0.95,
+          colorShift: true,
+          c0: 0xfff3bf,
+          c1: 0xff922b,
+          c2: 0xd9380d
+        });
+      }
+      return;
+    }
     if (style === 'artillado') {
       // Big cannon blast: fat flash + a puff of propellant smoke
       this._allocFire({
