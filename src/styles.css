@@ -2070,12 +2070,30 @@ body.is-flying button {
   justify-content: space-between;
 }
 
+.home-version-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .home-version {
   font-family: var(--mono);
   font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.1em;
   color: #74c0fc;
+}
+
+.home-beta-tag {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  padding: 1px 5px;
+  color: var(--amber);
+  background: rgba(255, 212, 59, 0.14);
+  border: 1px solid rgba(255, 212, 59, 0.45);
+  line-height: 1.3;
 }
 
 .home-changelog-list {
