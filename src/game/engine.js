@@ -697,23 +697,38 @@ export class GameEngine {
           return;
         }
       }
-      const convergeDist = THREE.MathUtils.clamp(dist, 60, 620);
+      // A) Parallax fix: converge at the locked target's real depth ALONG THE CURSOR RAY (from the
+      // camera, which sits behind/above the guns), so bullets cross the cursor right at the enemy
+      _leadProj.copy(this.lockedTarget.position).sub(this.camera.position);
+      const along = _leadProj.dot(this.aimRayDir);
+      const convergeDist = THREE.MathUtils.clamp(along > 0 ? along : dist, 60, 620);
       this.aimPoint.copy(this.camera.position).addScaledVector(this.aimRayDir, convergeDist);
       return;
     }
 
-    this.aimPoint.copy(this.camera.position).addScaledVector(this.aimRayDir, 360);
+    // A) No lock: converge on whatever is under the cursor (the sea surface), not a fixed 360m.
+    // Aiming at open sky keeps a medium default range.
+    let rayDist = 360;
+    const d = this.aimRayDir;
+    if (d.y < -0.02) rayDist = THREE.MathUtils.clamp(this.camera.position.y / -d.y, 60, 620);
+    this.aimPoint.copy(this.camera.position).addScaledVector(this.aimRayDir, rayDist);
   }
 
   // Stable lead: straight-line intercept (iterated time of flight), and the lead OFFSET is
   // smoothed so the red circle glides with the target instead of twitching every time the
   // enemy rolls or jinks. Guns and HUD pip use this same point.
   _solveLead(shooter, target, speed, out) {
+    // Plane rounds inherit the plane's velocity, so the time of flight is measured in the frame
+    // that moves with the shooter (same compensation the guns use)
+    const sv = !shooter.isShip && shooter.velocity ? shooter.velocity : null;
     let t = shooter.position.distanceTo(target.position) / speed;
     for (let i = 0; i < 3; i++) {
       out.copy(target.position).addScaledVector(target.velocity, t);
+      if (sv) out.addScaledVector(sv, -t);
       t = shooter.position.distanceTo(out) / speed;
+      if (sv) out.addScaledVector(sv, t);
     }
+    if (sv) out.copy(target.position).addScaledVector(target.velocity, t);
     _rawAccel.copy(out).sub(target.position); // raw lead offset
     if (target !== this._leadTarget) {
       this._leadTarget = target;

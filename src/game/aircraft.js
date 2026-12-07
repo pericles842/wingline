@@ -12,6 +12,7 @@ const _axisX = new THREE.Vector3(1, 0, 0);
 const _flightQuat = new THREE.Quaternion();
 const _tmpPos = new THREE.Vector3();
 const _tmpDir = new THREE.Vector3();
+const _aimComp = new THREE.Vector3();
 const _latDir = new THREE.Vector3();
 
 export class Aircraft {
@@ -856,8 +857,17 @@ export class Aircraft {
       _tmpPos.set(m[0], m[1], m[2]).applyQuaternion(this.quaternion).add(this.position);
 
       if (aimPoint) {
-        // On the lead pip the guns may swing a little further off the nose (≈30° instead of 26°)
-        this._computeConvergedDir(_tmpPos, aimPoint, this.isPlayer && this.aimAssist ? 0.865 : 0.895, _tmpDir);
+        // Bullets inherit the plane's velocity (so the stream travels with the plane instead of
+        // falling behind it). Compensate: aim at the point minus our own drift over the flight time,
+        // so the rounds still arrive exactly on the cursor / lead point.
+        _aimComp.copy(aimPoint);
+        for (let k = 0; k < 2; k++) {
+          const tof = _aimComp.distanceTo(_tmpPos) / pSpec.speed;
+          _aimComp.copy(aimPoint).addScaledVector(this.velocity, -tof);
+        }
+        // B) Player guns can swing up to ~45° off the nose (was 26°) so bullets keep going to the
+        // cursor while the plane is still turning toward it
+        this._computeConvergedDir(_tmpPos, _aimComp, this.isPlayer ? 0.707 : 0.895, _tmpDir);
       } else {
         _tmpDir.copy(this.forward);
       }
@@ -884,7 +894,7 @@ export class Aircraft {
         onSecondaryUsed?.('primary', this, res);
       } else {
         if (this.stealthTimer > 0) this.stealthTimer = 0;
-        weapons.spawnBullet(this, _tmpPos, _tmpDir, pSpec);
+        weapons.spawnBullet(this, _tmpPos, _tmpDir, pSpec, this.velocity);
         effects.spawnMuzzleFlash(_tmpPos, this.velocity, this.classId);
         onSecondaryUsed?.('primary', this);
       }

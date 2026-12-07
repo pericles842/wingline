@@ -259,20 +259,30 @@ export class WeaponSystem {
     });
   }
 
-  spawnBullet(owner, pos, dir, weaponSpec) {
+  spawnBullet(owner, pos, dir, weaponSpec, inheritVel = null) {
     const spread = weaponSpec.spread || 0.01;
     const d = dir.clone();
     d.x += (Math.random() - 0.5) * spread * 2;
     d.y += (Math.random() - 0.5) * spread * 2;
     d.z += (Math.random() - 0.5) * spread * 2;
     d.normalize();
+    // Aircraft rounds inherit the shooter's velocity: muzzle velocity + plane velocity, same
+    // flight time (range scales with the resulting speed)
+    let speed = weaponSpec.speed;
+    let range = weaponSpec.range;
+    if (inheritVel) {
+      d.multiplyScalar(weaponSpec.speed).add(inheritVel);
+      speed = d.length();
+      d.divideScalar(speed);
+      range = weaponSpec.range * (speed / weaponSpec.speed);
+    }
 
     this._alloc({
       kind: 'bullet',
       owner,
       pos,
       dir: d,
-      speed: weaponSpec.speed,
+      speed,
       damage: weaponSpec.damage,
       splashRadius: weaponSpec.splashRadius || 0,
       noProxDetonate: !!weaponSpec.noProxDetonate,
@@ -281,7 +291,7 @@ export class WeaponSystem {
       turretDamageMult: weaponSpec.turretDamageMult || 1,
       markDuration: weaponSpec.markDuration || 0,
       designatesTarget: !!weaponSpec.designatesTarget,
-      range: weaponSpec.range,
+      range,
       scale: weaponSpec.boltSize,
       style: weaponSpec.splashRadius > 0 ? 'cannon' : weaponSpec.designatesTarget ? 'designator' : 'mg',
       color:
