@@ -1857,6 +1857,15 @@ body.is-flying button {
   gap: 24px;
 }
 
+.home-shell.no-ads {
+  grid-template-columns: minmax(0, 520px);
+  justify-content: center;
+}
+
+.home-shell.no-ads .home-ad-slot {
+  display: none;
+}
+
 .home-ad-slot {
   display: flex;
   flex-direction: column;
@@ -2110,6 +2119,60 @@ body.is-flying button {
 
 .home-changelog-list b {
   color: #ffffff;
+}
+
+.home-socials {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.home-socials-label {
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.56);
+  margin-right: 2px;
+}
+
+.home-social-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: rgba(11, 22, 34, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  text-decoration: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.home-social-link:hover {
+  background: #ffffff;
+  color: var(--ink);
+  border-color: #ffffff;
+}
+
+.home-social-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.home-social-handle {
+  font-weight: 400;
+  opacity: 0.72;
+}
+
+.home-social-link:hover .home-social-handle {
+  opacity: 0.85;
 }
 
 .home-footer-keys {
