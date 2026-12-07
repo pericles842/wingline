@@ -79,7 +79,7 @@ export class GameEngine {
     this.navalCamYaw = 0;
     this.navalCamPitch = 0;
     this.pendingDive = false;
-    this.playerStats = { kills: 0, deaths: 0, captures: 0, turretsDestroyed: 0 };
+    this.playerStats = { kills: 0, assists: 0, deaths: 0, captures: 0, turretsDestroyed: 0 };
 
     this.aircraft = [];
     this.player = null;
@@ -240,14 +240,19 @@ export class GameEngine {
     this.dominationTimer = WORLD.TOTAL_DOMINATION_TIME;
     this.finalPhase = false;
     this.matchEnded = false;
+    this.playerKillStreak = 0;
+    this.lastPlayerKillTime = -99;
+    this.playerStats = { kills: 0, assists: 0, deaths: 0, captures: 0, turretsDestroyed: 0 };
     this._releaseShip();
 
     if (!isFree) this.world.resetBases();
     for (const a of this.aircraft) {
       a.kills = 0;
+      a.assists = 0;
       a.deaths = 0;
       a.captures = 0;
       a.turretsDestroyed = 0;
+      a.damageHistory?.clear();
       if (a.isPlayer) {
         if (!deployNow) a.hideForMenu();
       } else {
@@ -303,7 +308,7 @@ export class GameEngine {
     this.lockedTarget = null;
     this.playerKillStreak = 0;
     this.lastPlayerKillTime = -99;
-    this.playerStats = { kills: 0, deaths: 0, captures: 0, turretsDestroyed: 0 };
+    this.playerStats = { kills: 0, assists: 0, deaths: 0, captures: 0, turretsDestroyed: 0 };
     this.world.resetBases();
     // Random ambience every match: day, autumn sunset or night
     const themeNames = Object.keys(THEMES);
@@ -321,9 +326,11 @@ export class GameEngine {
 
     for (const a of this.aircraft) {
       a.kills = 0;
+      a.assists = 0;
       a.deaths = 0;
       a.captures = 0;
       a.turretsDestroyed = 0;
+      a.damageHistory?.clear();
       if (a.isPlayer) {
         a.callsign = this.playerName;
         a.hideForMenu();
@@ -426,9 +433,10 @@ export class GameEngine {
     const entries = [
       {
         team: TEAM.BLUE,
-        callsign: 'TÚ',
+        callsign: this.playerName || 'TÚ',
         unitName: playerTypeName,
         kills: this.playerStats.kills,
+        assists: this.playerStats.assists,
         deaths: this.playerStats.deaths,
         captures: this.playerStats.captures,
         isPlayer: true,
@@ -443,6 +451,7 @@ export class GameEngine {
         callsign: a.callsign,
         unitName: a.def.name,
         kills: a.kills,
+        assists: a.assists || 0,
         deaths: a.deaths,
         captures: a.captures,
         isPlayer: false,
@@ -450,18 +459,21 @@ export class GameEngine {
       });
     }
 
-    for (const s of this.naval.ships) {
-      entries.push({
-        team: s.team,
-        callsign: s.baseCallsign,
-        unitName: s.def.name,
-        kills: s.kills,
-        deaths: s.deaths,
-        captures: s.captures,
-        isPlayer: false,
-        alive: s.alive,
-        isNaval: true
-      });
+    if (this.gameMode !== 'free') {
+      for (const s of this.naval.ships) {
+        entries.push({
+          team: s.team,
+          callsign: s.baseCallsign,
+          unitName: s.def.name,
+          kills: s.kills,
+          assists: s.assists || 0,
+          deaths: s.deaths,
+          captures: s.captures,
+          isPlayer: false,
+          alive: s.alive,
+          isNaval: true
+        });
+      }
     }
 
     return entries;
@@ -1252,6 +1264,31 @@ export class GameEngine {
     }
   }
 
+  _awardAssists(victim, killer) {
+    if (!victim?.damageHistory || victim.damageHistory.size === 0) return;
+    const now = performance.now() * 0.001;
+    const killerKey = killer && killer.isPlayer ? 'player' : killer;
+    const ASSIST_WINDOW = 12.0;
+    const MIN_ASSIST_DAMAGE = 6;
+
+    for (const [key, entry] of victim.damageHistory.entries()) {
+      if (key === killerKey) continue;
+      if (now - entry.time > ASSIST_WINDOW) continue;
+      if (entry.damage < MIN_ASSIST_DAMAGE) continue;
+
+      if (entry.isPlayer) {
+        if (victim.team === TEAM.BLUE) continue;
+        this.playerStats.assists += 1;
+        if (this.player) this.player.assists = this.playerStats.assists;
+        this.hud.pushAssist({ callsign: victim.callsign });
+        this.sound.playCaptureTick(2);
+      } else if (entry.attacker && entry.attacker.team !== victim.team && !entry.attacker.isTurret) {
+        entry.attacker.assists = (entry.attacker.assists || 0) + 1;
+      }
+    }
+    victim.damageHistory.clear();
+  }
+
   _handleShipDestroyed(victim, attacker) {
     const scale = victim.type === 'destroyer' ? 2.2 : victim.type === 'boat' ? 1.5 : 1.3;
     _shipFx.copy(victim.position);
@@ -1274,15 +1311,13 @@ export class GameEngine {
       if (attacker.isPlayer) {
         this.hud.pushElimination({
           callsign: victim.callsign,
-          className: victim.def.name,
-          distance: Math.round(attacker.position.distanceTo(victim.position)),
-          points: victim.def.tickets,
           streak: this.playerKillStreak
         });
         this.shakeTime = 0.2;
         this.shakeIntensity = 0.8;
       }
     }
+    this._awardAssists(victim, attacker);
     this.hud.pushKillfeed(attacker, victim);
 
     if (victim.isPlayer) {
@@ -1334,12 +1369,8 @@ export class GameEngine {
         this._drainTickets(victim.team, WORLD.KILL_TICKET_LOSS);
       }
       if (attacker.isPlayer) {
-        const dist = Math.round(attacker.position.distanceTo(victim.position));
         this.hud.pushElimination({
           callsign: victim.callsign,
-          className: victim.def.name,
-          distance: dist,
-          points: WORLD.KILL_TICKET_LOSS,
           streak: this.playerKillStreak
         });
         this.shakeTime = 0.16;
@@ -1351,6 +1382,7 @@ export class GameEngine {
         const kr = attacker.def.killReset;
         attacker.secondaryCooldown = Math.max(0, attacker.secondaryCooldown - kr.cooldownReduce);
         attacker.boostEnergy = Math.min(1, attacker.boostEnergy + kr.boostGain);
+        if (attacker.boostEnergy >= 0.25) attacker.boostExhausted = false;
         if (attacker.isPlayer) {
           this.hud.pushBaseEventFeedback(
             'FRENESÍ DE COMBATE',
@@ -1387,6 +1419,7 @@ export class GameEngine {
       }
     }
 
+    this._awardAssists(victim, attacker);
     this.hud.pushKillfeed(attacker, victim);
 
     if (victim.isPlayer) {

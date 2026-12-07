@@ -56,9 +56,14 @@ export class Aircraft {
     this.lastAttacker = null;
     this.lastHitTime = 0;
     this.underFireTimer = 0;
+    this.hpRegenDelay = 0;
+    this.autoRegenActive = false;
+    this.damageHistory = new Map();
 
     // Flight resources & cooldowns
     this.boostEnergy = 1;
+    this.boostRegenDelay = 0;
+    this.boostExhausted = false;
     this.ordnance = this.def?.ordnance ? this.def.ordnance.count : 0;
     this.ordnanceCooldown = 0;
     this.boosting = false;
@@ -111,6 +116,7 @@ export class Aircraft {
 
     // Score stats
     this.kills = 0;
+    this.assists = 0;
     this.deaths = 0;
     this.captures = 0;
     this.turretsDestroyed = 0;
@@ -175,6 +181,11 @@ export class Aircraft {
     this.alive = true;
     this.respawnTimer = 0;
     this.boostEnergy = 1;
+    this.boostRegenDelay = 0;
+    this.boostExhausted = false;
+    this.hpRegenDelay = 0;
+    this.autoRegenActive = false;
+    this.damageHistory.clear();
     this.ordnance = this.def?.ordnance ? this.def.ordnance.count : 0;
     this.ordnanceCooldown = 0;
     this.boosting = false;
@@ -311,9 +322,21 @@ export class Aircraft {
     this.hp -= finalAmount;
     this.hitFlashTimer = 0.08;
     this.underFireTimer = 2.4;
+    this.hpRegenDelay = 4.0;
+    this.autoRegenActive = false;
     if (attacker && attacker !== this) {
       this.lastAttacker = attacker;
       this.lastHitTime = now;
+      if (attacker.team !== this.team && !attacker.isTurret && amount < 9000 && finalAmount > 0) {
+        const key = attacker.isPlayer ? 'player' : attacker;
+        const prev = this.damageHistory.get(key);
+        this.damageHistory.set(key, {
+          attacker,
+          isPlayer: !!attacker.isPlayer,
+          damage: (prev ? prev.damage : 0) + finalAmount,
+          time: now
+        });
+      }
     }
     if (this.hp <= 0) {
       this.hp = 0;
@@ -379,7 +402,19 @@ export class Aircraft {
     }
     if (this.evadeCooldown > 0) this.evadeCooldown = Math.max(0, this.evadeCooldown - dt);
     if (this.underFireTimer > 0) this.underFireTimer = Math.max(0, this.underFireTimer - dt);
+    if (this.hpRegenDelay > 0) this.hpRegenDelay = Math.max(0, this.hpRegenDelay - dt);
     if (this.repairFeedbackTimer > 0) this.repairFeedbackTimer = Math.max(0, this.repairFeedbackTimer - dt);
+
+    // Free Mode: automatic out-of-combat hull regeneration
+    this.autoRegenActive = false;
+    if (world.freeMode && this.hp < this.maxHp && this.hpRegenDelay <= 0) {
+      this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.12 * dt);
+      this.autoRegenActive = true;
+      if (this.hp >= this.maxHp - 0.01) {
+        this.hp = this.maxHp;
+        this.damageHistory.clear();
+      }
+    }
     if (this.dashTimer > 0) this.dashTimer = Math.max(0, this.dashTimer - dt);
     if (this.shieldTimer > 0) this.shieldTimer = Math.max(0, this.shieldTimer - dt);
     if (this.stealthTimer > 0) this.stealthTimer = Math.max(0, this.stealthTimer - dt);
@@ -496,6 +531,9 @@ export class Aircraft {
       if (this.resupplyTimer >= this.resupplyDuration) {
         this.hp = this.maxHp;
         this.boostEnergy = 1.0;
+        this.boostRegenDelay = 0;
+        this.boostExhausted = false;
+        this.damageHistory.clear();
         this.ordnance = this.def.ordnance ? this.def.ordnance.count : 0;
         this.secondaryCooldown = 0;
         this.repairFeedbackTimer = 0.6;
@@ -588,13 +626,34 @@ export class Aircraft {
     const empSpeedMult = this.empTimer > 0 ? 0.78 : 1.0;
     const brakeTurnMult = ctrl.throttle < -0.1 && def.brakeTurnBonus ? def.brakeTurnBonus : 1.0;
 
-    // Finite tactical boost tank (~6.5s total): NO midair regen — refilled at friendly carriers (or respawn)!
-    const wantsBoost = ctrl.boost && this.boostEnergy > 0.01 && this.empTimer <= 0;
+    // Controlled boost tank (~5.5s): regenerates after a pause, with a brief cooldown lock if fully drained
+    const wantsBoost =
+      ctrl.boost &&
+      !this.boostExhausted &&
+      this.boostEnergy > 0.005 &&
+      this.empTimer <= 0;
     if (wantsBoost) {
       this.boosting = true;
-      this.boostEnergy = Math.max(0, this.boostEnergy - (1 / 6.5) * dt);
+      this.boostEnergy = Math.max(0, this.boostEnergy - (1 / 5.5) * dt);
+      if (this.boostEnergy <= 0.005) {
+        this.boostEnergy = 0;
+        this.boostExhausted = true;
+        this.boostRegenDelay = 2.3;
+        this.boosting = false;
+      } else {
+        this.boostRegenDelay = 1.6;
+      }
     } else {
       this.boosting = false;
+      if (this.boostRegenDelay > 0) {
+        this.boostRegenDelay = Math.max(0, this.boostRegenDelay - dt);
+      } else if (this.boostEnergy < 1 && this.empTimer <= 0) {
+        const fuelBonus = perks.fuel ? 1.2 : 1.0;
+        this.boostEnergy = Math.min(1, this.boostEnergy + (1 / 12.5) * fuelBonus * dt);
+        if (this.boostExhausted && this.boostEnergy >= 0.25) {
+          this.boostExhausted = false;
+        }
+      }
     }
 
     // Target speed computation
@@ -1128,6 +1187,7 @@ export class Aircraft {
       this.dashTimer = sec.duration;
       this.evadeCooldown = 0; // Reset barrel roll for peak agility!
       this.boostEnergy = Math.min(1, this.boostEnergy + 0.35);
+      if (this.boostEnergy >= 0.25) this.boostExhausted = false;
       onSecondaryUsed?.('dash', this);
     } else if (sec.type === 'chain_lightning') {
       const hits = weapons.fireChainLightning(
@@ -1176,6 +1236,7 @@ export class Aircraft {
     } else if (sec.type === 'emp_repair' || sec.type === 'repair') {
       this.heal(sec.healSelf);
       this.boostEnergy = Math.min(1, this.boostEnergy + (sec.allyBoostGain || 0.25));
+      if (this.boostEnergy >= 0.25) this.boostExhausted = false;
       effects.spawnRepairBurst(this.position);
       effects.spawnEmpWave(this.position, sec.radius, this.team === TEAM.BLUE ? 0x38d9a9 : 0xff8787);
 

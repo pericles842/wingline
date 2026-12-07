@@ -510,6 +510,7 @@ export class Ship {
     this.hp = this.def.hp;
     this.maxHp = this.def.hp;
     this.kills = 0;
+    this.assists = 0;
     this.deaths = 0;
     this.captures = 0;
     this.turretsDestroyed = 0;
@@ -519,6 +520,7 @@ export class Ship {
     this.underFireTimer = 0;
     this.lastAttacker = null;
     this.lastHitTime = -99;
+    this.damageHistory = new Map();
 
     // Submarine & boost state
     this.stealthTimer = type === 'sub' ? 1 : 0;
@@ -531,6 +533,8 @@ export class Ship {
     this.radarPingCooldown = 0;
     this.torpAimYaw = 0;
     this.boostEnergy = 1;
+    this.boostRegenDelay = 0;
+    this.boostExhausted = false;
     this.boosting = false;
     this.abilityReload = 0;
     this.rocketQueue = 0;
@@ -703,7 +707,10 @@ export class Ship {
     this.radarPingCooldown = 0;
     this.stealthTimer = this.type === 'sub' ? 1 : 0;
     this.boostEnergy = 1;
+    this.boostRegenDelay = 0;
+    this.boostExhausted = false;
     this.boosting = false;
+    this.damageHistory.clear();
     this.torpReload = 1.0;
     this.depthReload = 0;
     this.abilityReload = 0;
@@ -796,6 +803,16 @@ export class Ship {
     if (attacker && attacker !== this) {
       this.lastAttacker = attacker;
       this.lastHitTime = now;
+      if (attacker.team !== this.team && !attacker.isTurret && amount < 9000 && dmg > 0) {
+        const key = attacker.isPlayer ? 'player' : attacker;
+        const prev = this.damageHistory.get(key);
+        this.damageHistory.set(key, {
+          attacker,
+          isPlayer: !!attacker.isPlayer,
+          damage: (prev ? prev.damage : 0) + dmg,
+          time: now
+        });
+      }
     }
     if (this.hp <= 0) {
       this.hp = 0;
@@ -934,9 +951,11 @@ export class NavalForces {
   reset(world) {
     for (const s of this.ships) {
       s.kills = 0;
+      s.assists = 0;
       s.deaths = 0;
       s.captures = 0;
       s.turretsDestroyed = 0;
+      s.damageHistory.clear();
       s.isPlayer = false;
       s.playerSeat = null;
       s.spawn(world, 0);
@@ -1165,13 +1184,34 @@ export class NavalForces {
   _move(s, dt, world) {
     const d = s.def;
     const c = s.controls;
-    // Turbo boost for surface ships (boats & destroyers) on Shift
-    const canBoost = s.type !== 'sub' && d.boostMult > 1 && c.boost && c.throttle > 0.05 && s.boostEnergy > 0.04;
+    // Controlled turbo boost for surface ships (boats & destroyers) on Shift
+    const canBoost =
+      s.type !== 'sub' &&
+      d.boostMult > 1 &&
+      c.boost &&
+      c.throttle > 0.05 &&
+      !s.boostExhausted &&
+      s.boostEnergy > 0.005;
     s.boosting = canBoost;
     if (canBoost) {
-      s.boostEnergy = Math.max(0, s.boostEnergy - dt / 3.6);
+      s.boostEnergy = Math.max(0, s.boostEnergy - dt / 3.8);
+      if (s.boostEnergy <= 0.005) {
+        s.boostEnergy = 0;
+        s.boostExhausted = true;
+        s.boostRegenDelay = 2.2;
+        s.boosting = false;
+      } else {
+        s.boostRegenDelay = 1.5;
+      }
     } else if (s.type !== 'sub') {
-      s.boostEnergy = Math.min(1, s.boostEnergy + dt / 4.4);
+      if (s.boostRegenDelay > 0) {
+        s.boostRegenDelay = Math.max(0, s.boostRegenDelay - dt);
+      } else if (s.boostEnergy < 1) {
+        s.boostEnergy = Math.min(1, s.boostEnergy + dt / 8.5);
+        if (s.boostExhausted && s.boostEnergy >= 0.25) {
+          s.boostExhausted = false;
+        }
+      }
     }
 
     // Smooth responsive rudder + water carving feel

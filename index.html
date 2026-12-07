@@ -59,6 +59,15 @@
       <!-- Domination 15s / Final Phase Pill -->
       <div id="match-alert" class="match-alert hidden"></div>
 
+      <!-- Live .io-style Ranking (Free Mode) -->
+      <aside id="io-ranking" class="io-ranking hidden">
+        <div class="io-rank-head">
+          <span>RANKING</span>
+          <span class="io-rank-cols"><span>B/A</span><span>PTS</span></span>
+        </div>
+        <div id="io-ranking-list" class="io-rank-list"></div>
+      </aside>
+
       <!-- Minimal Top-Right Utilities, Compact Settings Mini-Menu & Killfeed -->
       <aside id="top-right">
         <div class="util-row">
@@ -428,14 +437,14 @@
         <div class="scoreboard-panel">
           <div class="scoreboard-header">
             <span>MARCADOR · AIRE Y MAR</span>
-            <span>CONQUISTA 400 · 4 BASES · DOMINIO 15s</span>
+            <span id="scoreboard-subtitle">CONQUISTA 600 · 4 BASES · DOMINIO 15s</span>
           </div>
           <div class="scoreboard-cols">
             <div class="sb-team">
               <div class="sb-team-title blue">EQUIPO AZUL</div>
               <table>
                 <thead>
-                  <tr><th>UNIDAD</th><th>TIPO</th><th>B</th><th>M</th><th>CAP</th></tr>
+                  <tr><th>UNIDAD</th><th>TIPO</th><th>B</th><th>A</th><th>M</th><th>CAP</th></tr>
                 </thead>
                 <tbody id="sb-blue-body"></tbody>
               </table>
@@ -444,7 +453,7 @@
               <div class="sb-team-title red">EQUIPO ROJO</div>
               <table>
                 <thead>
-                  <tr><th>UNIDAD</th><th>TIPO</th><th>B</th><th>M</th><th>CAP</th></tr>
+                  <tr><th>UNIDAD</th><th>TIPO</th><th>B</th><th>A</th><th>M</th><th>CAP</th></tr>
                 </thead>
                 <tbody id="sb-red-body"></tbody>
               </table>

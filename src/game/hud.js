@@ -30,6 +30,8 @@ export class HUD {
     }
 
     this.elKillfeed = document.getElementById('killfeed');
+    this.elIoRanking = document.getElementById('io-ranking');
+    this.elIoRankingList = document.getElementById('io-ranking-list');
     this.elZoneBanner = document.getElementById('zone-banner');
     this.elZoneTitle = document.getElementById('zone-title');
     this.elZoneStatus = document.getElementById('zone-status');
@@ -83,6 +85,7 @@ export class HUD {
     this.elBtnDeployLabel = document.getElementById('btn-deploy-label');
 
     this.elScoreboard = document.getElementById('scoreboard');
+    this.elScoreboardSubtitle = document.getElementById('scoreboard-subtitle');
     this.elSbBlue = document.getElementById('sb-blue-body');
     this.elSbRed = document.getElementById('sb-red-body');
 
@@ -140,6 +143,8 @@ export class HUD {
     this.elSeatRow = document.getElementById('seat-row');
     this.menuView = 'picker';
     this._availKey = '';
+    this._ioRankKey = '';
+    this._ioRankTimer = 0;
     this._lastZoneSubHtml = '';
     this.navalMode = false;
 
@@ -368,7 +373,15 @@ export class HUD {
         over ? 'SOBRECALENTADA' : `${Math.round(heat * 100)}% · CLIC`
       );
     } else if (ship.type === 'destroyer') {
-      bar('TURBO', ship.boostEnergy, '#ffd43b', ship.boosting ? 'ACTIVO' : 'SHIFT IMPULSO');
+      const turboCol = ship.boostExhausted ? '#ff8787' : '#ffd43b';
+      const turboTxt = ship.boostExhausted
+        ? 'ENFRIANDO'
+        : ship.boosting
+          ? 'ACTIVO'
+          : ship.boostEnergy < 0.99 && ship.boostRegenDelay <= 0
+            ? 'RECARGANDO'
+            : 'SHIFT IMPULSO';
+      bar('TURBO', ship.boostEnergy, turboCol, turboTxt);
       const salvoMax = ship.def.salvo.reload;
       bar(
         'ANDANADA PESADA',
@@ -389,7 +402,15 @@ export class HUD {
         badge('BLINDAJE TANQUE · PROTEGE BARCOS CERCANOS', 'rgba(255,255,255,0.72)');
       }
     } else {
-      bar('TURBO', ship.boostEnergy, '#ffd43b', ship.boosting ? 'ACTIVO' : 'SHIFT IMPULSO');
+      const turboCol = ship.boostExhausted ? '#ff8787' : '#ffd43b';
+      const turboTxt = ship.boostExhausted
+        ? 'ENFRIANDO'
+        : ship.boosting
+          ? 'ACTIVO'
+          : ship.boostEnergy < 0.99 && ship.boostRegenDelay <= 0
+            ? 'RECARGANDO'
+            : 'SHIFT IMPULSO';
+      bar('TURBO', ship.boostEnergy, turboCol, turboTxt);
       const rMax = ship.def.rockets.reload;
       bar(
         '4 COHETES NAVALES',
@@ -682,6 +703,15 @@ export class HUD {
     this.elSpawnDivider?.classList.toggle('hidden', this.freeMode);
     this.elSpawnBlock?.classList.toggle('hidden', this.freeMode);
     this.elBtnUnitBack?.classList.toggle('hidden', this.freeMode);
+    if (this.elScoreboardSubtitle) {
+      this.elScoreboardSubtitle.textContent = this.freeMode
+        ? 'MODO LIBRE · 10 vs 10 · BAJAS Y ASISTENCIAS'
+        : `CONQUISTA ${WORLD.START_TICKETS} · 4 BASES · DOMINIO ${WORLD.TOTAL_DOMINATION_TIME}s`;
+    }
+    this._ioRankKey = '';
+    if (!this.freeMode) {
+      this.elIoRanking?.classList.add('hidden');
+    }
     if (this.freeMode) {
       this.elZoneBanner?.classList.add('hidden');
       this.elZoneSub?.classList.add('hidden');
@@ -703,6 +733,7 @@ export class HUD {
     this.elRadarFrame.classList.add('hidden');
     this.elZoneBanner.classList.add('hidden');
     this.elTopBar?.classList.add('hidden');
+    this.elIoRanking?.classList.add('hidden');
   }
 
   hideHomeOverlay() {
@@ -774,6 +805,7 @@ export class HUD {
     this.elFlightPanel.classList.add('hidden');
     this.elRadarFrame.classList.add('hidden');
     this.elZoneBanner.classList.add('hidden');
+    this.elIoRanking?.classList.add('hidden');
 
     this.canForwardSpawnNow = !!canForwardSpawn;
     if (this.elSpawnPrev) this.elSpawnPrev.disabled = !this.canForwardSpawnNow;
@@ -806,6 +838,8 @@ export class HUD {
     this.elDeployOverlay.classList.add('hidden');
     this.elFlightPanel.classList.remove('hidden');
     this.elRadarFrame.classList.remove('hidden');
+    this.elIoRanking?.classList.toggle('hidden', !this.freeMode);
+    this._ioRankKey = '';
     this.navalMode = false;
   }
 
@@ -814,6 +848,7 @@ export class HUD {
     this.elFlightPanel.classList.add('hidden');
     this.elRadarFrame.classList.add('hidden');
     this.elMatchAlert?.classList.add('hidden');
+    this.elIoRanking?.classList.add('hidden');
     this.elEndOverlay.classList.remove('hidden');
 
     const blueWon = winnerTeam === TEAM.BLUE;
@@ -827,12 +862,20 @@ export class HUD {
     this.elEndTitle.style.color = blueWon ? 'var(--blue)' : 'var(--red)';
     this.elEndScoreline.textContent = `${Math.ceil(tickets[TEAM.BLUE])} — ${Math.ceil(tickets[TEAM.RED])}`;
     this.elEndStats.innerHTML = `
-      Derribos: <strong>${player.kills}</strong> · Caídas: <strong>${player.deaths}</strong> · Bases: <strong>${player.captures}</strong> · Torretas AA: <strong>${player.turretsDestroyed || 0}</strong>
+      Derribos: <strong>${player.kills}</strong> · Asistencias: <strong>${player.assists || 0}</strong> · Caídas: <strong>${player.deaths}</strong> · Bases: <strong>${player.captures}</strong> · Torretas AA: <strong>${player.turretsDestroyed || 0}</strong>
     `;
   }
 
   hideMatchEnd() {
     this.elEndOverlay.classList.add('hidden');
+  }
+
+  _esc(text) {
+    return String(text ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   setScoreboardVisible(visible, entries) {
@@ -843,9 +886,10 @@ export class HUD {
       const list = entries
         .filter((a) => a.team === teamId)
         .sort((a, b) => {
-          const sa = a.kills * 3 + a.captures * 4;
-          const sb = b.kills * 3 + b.captures * 4;
+          const sa = a.kills * 3 + (a.assists || 0) * 1.5 + a.captures * 4;
+          const sb = b.kills * 3 + (b.assists || 0) * 1.5 + b.captures * 4;
           if (sb !== sa) return sb - sa;
+          if (b.kills !== a.kills) return b.kills - a.kills;
           if (a.isPlayer !== b.isPlayer) return a.isPlayer ? -1 : 1;
           return 0;
         });
@@ -854,9 +898,10 @@ export class HUD {
         .map(
           (a) => `
           <tr class="${a.isPlayer ? 'is-player' : ''} ${!a.alive ? 'is-dead' : ''}">
-            <td>${a.callsign}</td>
-            <td>${a.unitName || a.def?.name || ''}</td>
+            <td>${this._esc(a.callsign)}</td>
+            <td>${this._esc(a.unitName || a.def?.name || '')}</td>
             <td>${a.kills}</td>
+            <td>${a.assists || 0}</td>
             <td>${a.deaths}</td>
             <td>${a.captures}</td>
           </tr>`
@@ -874,7 +919,7 @@ export class HUD {
     this.hitmarkerKill = isKill;
   }
 
-  pushElimination({ callsign, className, distance, points, streak = 1 }) {
+  pushElimination({ callsign, streak = 1 }) {
     const streakLabel =
       streak === 2
         ? 'DOBLE BAJA'
@@ -888,11 +933,9 @@ export class HUD {
       <span class="elim-pip"></span>
       <div class="elim-main">
         <span class="elim-tag">ELIMINADO</span>
-        <span class="elim-name">${callsign}</span>
-        <span class="elim-meta">${className.toUpperCase()} · ${distance}m</span>
+        <span class="elim-name">${this._esc(callsign)}</span>
         ${streakLabel ? `<span class="elim-streak">${streakLabel}</span>` : ''}
       </div>
-      <span class="elim-pts">-${points} RIVAL</span>
     `;
     // Rapid multi-kills update the last kill row (with the streak tag) instead of stacking more
     // rows in front of the player's view
@@ -909,6 +952,96 @@ export class HUD {
     el.className = 'elim-row';
     el.innerHTML = html;
     this._pushElimRow({ el, ttl: 2.6, fading: false, kind: 'kill' });
+  }
+
+  pushAssist({ callsign }) {
+    const html = `
+      <span class="elim-pip"></span>
+      <div class="elim-main">
+        <span class="elim-tag">ASISTENCIA</span>
+        <span class="elim-name">${this._esc(callsign)}</span>
+      </div>
+    `;
+    const el = document.createElement('div');
+    el.className = 'elim-row kind-assist';
+    el.innerHTML = html;
+    this._pushElimRow({ el, ttl: 2.3, fading: false, kind: 'assist' });
+  }
+
+  _updateIoRanking(dt, world, aircraftList) {
+    if (!world?.freeMode || !this.elIoRanking || !this.elIoRankingList) return;
+    if (this.elIoRanking.classList.contains('hidden')) return;
+
+    this._ioRankTimer -= dt;
+    if (this._ioRankKey !== '' && this._ioRankTimer > 0) return;
+    this._ioRankTimer = 0.25;
+
+    const pilots = [];
+    for (const u of aircraftList) {
+      if (u.isShip) continue;
+      const kills = u.kills || 0;
+      const assists = u.assists || 0;
+      const deaths = u.deaths || 0;
+      const score = kills * 100 + assists * 50;
+      pilots.push({
+        callsign: u.callsign || 'PILOTO',
+        team: u.team,
+        isPlayer: !!u.isPlayer,
+        kills,
+        assists,
+        deaths,
+        score
+      });
+    }
+
+    pilots.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (b.kills !== a.kills) return b.kills - a.kills;
+      if (b.assists !== a.assists) return b.assists - a.assists;
+      if (a.deaths !== b.deaths) return a.deaths - b.deaths;
+      if (a.isPlayer !== b.isPlayer) return a.isPlayer ? -1 : 1;
+      return a.callsign.localeCompare(b.callsign);
+    });
+
+    const topN = 5;
+    const top = pilots.slice(0, topN);
+    const playerIdx = pilots.findIndex((p) => p.isPlayer);
+    const showPlayerExtra = playerIdx >= topN;
+    const topScore = Math.max(100, pilots[0]?.score || 0);
+
+    let key = '';
+    for (let i = 0; i < top.length; i++) {
+      const p = top[i];
+      key += `${i}:${p.callsign}:${p.kills}:${p.assists}:${p.isPlayer ? 1 : 0}|`;
+    }
+    if (showPlayerExtra) {
+      const p = pilots[playerIdx];
+      key += `P:${playerIdx}:${p.callsign}:${p.kills}:${p.assists}`;
+    }
+    if (key === this._ioRankKey) return;
+    this._ioRankKey = key;
+
+    const renderRow = (p, rankNum) => {
+      const pct = p.score > 0 ? Math.max(8, Math.min(100, Math.round((p.score / topScore) * 100))) : 0;
+      const teamCls = p.team === TEAM.BLUE ? 'team-blue' : 'team-red';
+      const rankCls = rankNum === 1 ? 'rank-1' : '';
+      const playerCls = p.isPlayer ? 'is-player' : '';
+      return `
+        <div class="io-rank-row ${teamCls} ${rankCls} ${playerCls}">
+          <div class="io-rank-fill" style="width:${pct}%"></div>
+          <span class="io-rank-pos">#${rankNum}</span>
+          <span class="io-rank-dot"></span>
+          <span class="io-rank-name">${this._esc(p.callsign)}</span>
+          <span class="io-rank-ba">${p.kills}/${p.assists}</span>
+          <span class="io-rank-pts">${p.score}</span>
+        </div>`;
+    };
+
+    let html = top.map((p, i) => renderRow(p, i + 1)).join('');
+    if (showPlayerExtra) {
+      html += `<div class="io-rank-sep"></div>` + renderRow(pilots[playerIdx], playerIdx + 1);
+    }
+    this.elIoRankingList.innerHTML = html;
   }
 
   // At most 2 rows; a new row first evicts the oldest non-kill message so kills stay readable
@@ -986,8 +1119,9 @@ export class HUD {
   pushKillfeed(attacker, victim) {
     const aCls = attacker && attacker.team === TEAM.BLUE ? 'kf-blue' : 'kf-red';
     const vCls = victim.team === TEAM.BLUE ? 'kf-blue' : 'kf-red';
-    const aName = attacker ? `${attacker.callsign}` : 'TERRENO';
-    const html = `<span class="${aCls}">${aName}</span><span class="kf-sep">→</span><span class="${vCls}">${victim.callsign}</span>`;
+    const aName = attacker ? this._esc(attacker.callsign) : 'TERRENO';
+    const vName = this._esc(victim.callsign);
+    const html = `<span class="${aCls}">${aName}</span><span class="kf-sep">→</span><span class="${vCls}">${vName}</span>`;
     // Shorter and capped at 4 so the top-right corner stays clear in big 10v10 fights
     this.killfeedItems.unshift({ html, ttl: 5 });
     if (this.killfeedItems.length > 4) this.killfeedItems.pop();
@@ -1137,6 +1271,11 @@ export class HUD {
           : TEAM_META[TEAM.RED].hex;
     }
 
+    // Live .io-style ranking in Free Mode
+    if (world.freeMode) {
+      this._updateIoRanking(dt, world, aircraftList);
+    }
+
     // Clear 2D overlay canvas
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.width, this.height);
@@ -1199,13 +1338,21 @@ export class HUD {
     this.elHpText.textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
     this.elHpBar.style.width = `${hpPct}%`;
     this._setRing(this.elHpBar, hpPct);
-    this.elHpBar.classList.toggle('low', hpPct < 35);
+    this.elHpBar.classList.toggle('regen', !!player.autoRegenActive);
+    this.elHpBar.classList.toggle('low', hpPct < 35 && !player.autoRegenActive);
     this.elBoostBar.style.width = `${player.boostEnergy * 100}%`;
     this._setRing(this.elBoostBar, (player.boostEnergy * 100));
+    this.elBoostBar.classList.toggle('exhausted', !!player.boostExhausted);
     if (this.elBoostHint) {
-      if (player.boostEnergy <= 0.02) {
-        this.elBoostHint.textContent = 'RECARGA PORTAAV.';
+      if (player.boostExhausted) {
+        this.elBoostHint.textContent = 'ENFRIANDO';
         this.elBoostHint.style.color = '#ff8787';
+      } else if (player.boosting) {
+        this.elBoostHint.textContent = 'ACTIVO';
+        this.elBoostHint.style.color = 'var(--amber)';
+      } else if (player.boostEnergy < 0.99 && player.boostRegenDelay <= 0) {
+        this.elBoostHint.textContent = 'RECARGANDO';
+        this.elBoostHint.style.color = 'var(--teal)';
       } else {
         this.elBoostHint.textContent = 'SHIFT';
         this.elBoostHint.style.color = '#ffffff';
