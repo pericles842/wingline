@@ -417,8 +417,8 @@ export class HUD {
     }
     // Text and rings get a light shadow for contrast
     ctx.shadowColor = 'rgba(5, 12, 20, 0.6)';
-    ctx.shadowBlur = 3;
-    ctx.shadowOffsetY = 1;
+    ctx.shadowBlur = 0; // no per-frame canvas blur (perf)
+    ctx.shadowOffsetY = 0;
 
     const seat =
       ship.type === 'destroyer'
@@ -500,7 +500,7 @@ export class HUD {
     // Status badges
     let row = top + bodyH + 6;
     ctx.textBaseline = 'top';
-    ctx.shadowBlur = 7;
+    ctx.shadowBlur = 0; // no per-frame canvas blur (perf)
     ctx.shadowColor = 'rgba(5, 12, 20, 1)';
     for (const bd of badges) {
       // Menu-style chip: translucent dark fill + 1px white border, white text, colored dot
@@ -631,6 +631,14 @@ export class HUD {
 
   setMuteLabel(muted) {
     if (this.elBtnMute) this.elBtnMute.textContent = muted ? 'Off' : 'On';
+  }
+
+  // Ring gauges repaint only when the fill changes by >= 1% (avoids a CSS repaint every frame)
+  _setRing(el, pct) {
+    const v = Math.round(Math.max(0, Math.min(100, pct)));
+    if (el._ringP === v) return;
+    el._ringP = v;
+    el.style.setProperty('--p', v);
   }
 
   setQualityLabel(fastMode, fps = 60) {
@@ -1065,7 +1073,7 @@ export class HUD {
     const thr = player.controls.throttle;
     const isBoosting = player.boosting || player.dashTimer > 0;
     this.elSpeedBar.style.width = `${speedPct}%`;
-    this.elSpeedBar.style.setProperty('--p', speedPct.toFixed(1)); // ring gauge fill
+    this._setRing(this.elSpeedBar, speedPct); // ring gauge fill
     this.elCruiseTick.style.left = `${cruisePct}%`;
     this.elMaxTick.style.left = `${maxPct}%`;
     this.elKeyW.classList.toggle('active-w', thr > 0.1);
@@ -1099,10 +1107,10 @@ export class HUD {
     const hpPct = Math.max(0, (player.hp / player.maxHp) * 100);
     this.elHpText.textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
     this.elHpBar.style.width = `${hpPct}%`;
-    this.elHpBar.style.setProperty('--p', hpPct.toFixed(1));
+    this._setRing(this.elHpBar, hpPct);
     this.elHpBar.classList.toggle('low', hpPct < 35);
     this.elBoostBar.style.width = `${player.boostEnergy * 100}%`;
-    this.elBoostBar.style.setProperty('--p', (player.boostEnergy * 100).toFixed(1));
+    this._setRing(this.elBoostBar, (player.boostEnergy * 100));
     if (this.elBoostHint) {
       if (player.boostEnergy <= 0.02) {
         this.elBoostHint.textContent = 'RECARGA PORTAAV.';
@@ -1119,7 +1127,7 @@ export class HUD {
       ? 100
       : (1 - player.secondaryCooldown / player.def.secondary.cooldown) * 100;
     this.elSecBar.style.width = `${secPct}%`;
-    this.elSecBar.style.setProperty('--p', Math.max(0, secPct).toFixed(1));
+    this._setRing(this.elSecBar, Math.max(0, secPct));
     if (player.empTimer > 0) {
       this.elSecState.textContent = 'BLOQUEADO · PEM';
       this.elSecState.style.color = '#66e3ff';
@@ -1472,23 +1480,38 @@ export class HUD {
       ctx.save();
       ctx.translate(sx, sy);
 
-      // Clean minimalist square badge
-      ctx.fillStyle = 'rgba(246, 248, 250, 0.88)';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2;
+      // Dark menu-style badge: translucent ink fill, thin white border, owner-coloured letter
+      const letterCol = b.contested
+        ? '#ffd43b'
+        : b.owner === TEAM.BLUE
+        ? '#74c0fc'
+        : b.owner === TEAM.RED
+        ? '#ff8787'
+        : '#ffffff';
+      ctx.fillStyle = 'rgba(13, 24, 36, 0.72)';
       ctx.fillRect(-11, -11, 22, 22);
-      ctx.strokeRect(-11, -11, 22, 22);
-
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-10.25, -10.25, 20.5, 20.5);
+      // owner colour as a thin bottom bar
       ctx.fillStyle = color;
+      ctx.fillRect(-11, 9, 22, 2);
+
+      ctx.fillStyle = letterCol;
       ctx.font = '700 12px ui-monospace, Consolas, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(b.id, 0, 0.5);
 
       if (!clamped) {
-        ctx.fillStyle = 'rgba(20, 32, 43, 0.78)';
+        // Cheap dark outline instead of canvas shadowBlur (blur is very expensive per frame)
         ctx.font = '600 10px ui-monospace, Consolas, monospace';
-        ctx.fillText(`${dist}m`, 0, 20);
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(5, 12, 20, 0.75)';
+        ctx.strokeText(`${dist}m`, 0, 21);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(`${dist}m`, 0, 21);
       }
 
       ctx.restore();
@@ -2057,7 +2080,7 @@ export class HUD {
     const W = Math.min(440, this.width * 0.3);
     const half = W * 0.5;
     const cx = this.width * 0.5;
-    const y = this.height - 30;
+    const y = this.height - 36;
     const span = 150; // degrees visible across the tape
     const pxPerDeg = W / span;
     const f = unit.forward;
@@ -2068,7 +2091,7 @@ export class HUD {
 
     ctx.save();
     ctx.shadowColor = 'rgba(5, 12, 20, 0.75)';
-    ctx.shadowBlur = 3;
+    ctx.shadowBlur = 0; // no per-frame canvas blur (perf)
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
@@ -2130,21 +2153,23 @@ export class HUD {
     ctx.restore();
   }
 
-  // Minimal attitude indicator (gyroscope) at the bottom centre for planes: horizon rotates with
-  // bank and shifts with pitch, 10° pitch ladder, bank scale on top, fixed aircraft symbol,
-  // heading readout below.
+  // Minimal attitude indicator (gyroscope) for planes, bottom centre: just a thin ring, the
+  // horizon line (rotates with bank, shifts with pitch) over a faint lower tint, two short pitch
+  // marks, the fixed aircraft mark and the heading. No card, no fills competing with the scene.
   _drawGyro(ctx, plane) {
     if (!plane) return;
-    const R = 36;
+    const R = 30;
     const cx = this.width * 0.5;
-    const cy = this.height - 22 - R;
-    const pxPerRad = 62; // 10° ≈ 11px
+    const cy = this.height - 30 - R;
+    const pxPerRad = 52;
     const bank = plane.bank || 0;
     const pitch = plane.pitch || 0;
-    const ink = 'rgba(11, 20, 30, 0.85)';
 
     ctx.save();
-    // Instrument face (clipped)
+    ctx.shadowColor = 'rgba(5, 12, 20, 0.7)';
+    ctx.shadowBlur = 0; // no per-frame canvas blur (perf)
+
+    // Faint lower half (sea side) + horizon, clipped to the ring
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
@@ -2152,78 +2177,49 @@ export class HUD {
     ctx.translate(cx, cy);
     ctx.rotate(bank);
     const off = pitch * pxPerRad;
-    ctx.fillStyle = 'rgba(77, 171, 247, 0.32)'; // sky
-    ctx.fillRect(-R * 2, -R * 3 + off, R * 4, R * 3);
-    ctx.fillStyle = 'rgba(13, 24, 36, 0.55)'; // ground / sea
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(13, 24, 36, 0.32)';
     ctx.fillRect(-R * 2, off, R * 4, R * 3);
-    // Horizon line
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-R * 2, off - 0.75, R * 4, 1.5);
-    // Pitch ladder every 10°
-    ctx.fillStyle = 'rgba(255,255,255,0.7)';
-    for (let d = -40; d <= 40; d += 10) {
-      if (d === 0) continue;
-      const yy = off - (d * Math.PI) / 180 * pxPerRad;
-      if (Math.abs(yy) > R) continue;
-      const wl = d % 20 === 0 ? 11 : 6;
-      ctx.fillRect(-wl, yy - 0.5, wl * 2, 1);
+    ctx.fillRect(-R * 2, off - 0.6, R * 4, 1.2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    for (const d of [-20, 20]) {
+      const yy = off - ((d * Math.PI) / 180) * pxPerRad;
+      ctx.fillRect(-6, yy - 0.5, 12, 1);
     }
     ctx.restore();
 
-    // Bezel
+    // Thin ring
     ctx.beginPath();
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Bank scale ticks (0, ±30, ±60) on top + moving bank pointer
-    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-    ctx.lineWidth = 1.2;
-    for (const a of [-60, -30, 0, 30, 60]) {
-      const ang = -Math.PI / 2 + (a * Math.PI) / 180;
-      const r1 = R + 2;
-      const r2 = R + (a === 0 ? 8 : 5);
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
-      ctx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2);
-      ctx.stroke();
-    }
+    // Top index (level) + bank marker on the ring
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+    ctx.fillRect(cx - 0.6, cy - R - 5, 1.2, 4);
     const pa = -Math.PI / 2 + bank;
     ctx.fillStyle = '#ffd43b';
     ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(pa) * (R - 1), cy + Math.sin(pa) * (R - 1));
-    ctx.lineTo(cx + Math.cos(pa - 0.09) * (R - 8), cy + Math.sin(pa - 0.09) * (R - 8));
-    ctx.lineTo(cx + Math.cos(pa + 0.09) * (R - 8), cy + Math.sin(pa + 0.09) * (R - 8));
-    ctx.closePath();
+    ctx.arc(cx + Math.cos(pa) * R, cy + Math.sin(pa) * R, 2.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Fixed aircraft symbol
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 4;
-    const sym = () => {
-      ctx.beginPath();
-      ctx.moveTo(cx - 17, cy);
-      ctx.lineTo(cx - 6, cy);
-      ctx.lineTo(cx, cy + 5);
-      ctx.lineTo(cx + 6, cy);
-      ctx.lineTo(cx + 17, cy);
-      ctx.stroke();
-    };
-    sym();
+    // Fixed aircraft mark
     ctx.strokeStyle = '#ffd43b';
-    ctx.lineWidth = 2;
-    sym();
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - 13, cy);
+    ctx.lineTo(cx - 5, cy);
+    ctx.lineTo(cx, cy + 4);
+    ctx.lineTo(cx + 5, cy);
+    ctx.lineTo(cx + 13, cy);
+    ctx.stroke();
 
-    // Heading readout
-    const f = plane.forward;
-    if (f) {
-      const heading = ((Math.atan2(f.x, -f.z) * 180) / Math.PI + 360) % 360;
-      ctx.shadowColor = 'rgba(5, 12, 20, 0.75)';
-      ctx.shadowBlur = 3;
+    // Heading
+    const fw = plane.forward;
+    if (fw) {
+      const heading = ((Math.atan2(fw.x, -fw.z) * 180) / Math.PI + 360) % 360;
       ctx.fillStyle = '#ffffff';
       ctx.font = '700 10px ui-monospace, Consolas, monospace';
       ctx.textAlign = 'center';

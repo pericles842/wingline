@@ -7,6 +7,8 @@ import { createAircraftMesh } from './voxelBuilder.js';
 const ROLL_ANIM_TIME = 0.58;
 const ROLL_JUKE_PEAK = (38 * Math.PI) / (2 * ROLL_ANIM_TIME);
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _loopQuat = new THREE.Quaternion();
+const _axisX = new THREE.Vector3(1, 0, 0);
 const _flightQuat = new THREE.Quaternion();
 const _tmpPos = new THREE.Vector3();
 const _tmpDir = new THREE.Vector3();
@@ -62,6 +64,11 @@ export class Aircraft {
     this.dashTimer = 0;
     this.fireCooldown = 0;
     this.muzzleIndex = 0;
+    this.loopTimer = 0; // Caza F: 360° vertical loop in progress
+    this.loopAngle = 0;
+    this.loopDur = 2.1;
+    this.loopYaw = 0;
+    this.loopPitch = 0;
     this.secondaryCooldown = 0;
     this.rocketQueue = 0;
     this.rocketQueueTimer = 0;
@@ -171,6 +178,7 @@ export class Aircraft {
     this.ordnanceCooldown = 0;
     this.boosting = false;
     this.dashTimer = 0;
+    this.loopTimer = 0;
     this.fireCooldown = 0;
     this.secondaryCooldown = 0;
     this.rocketQueue = 0;
@@ -218,7 +226,39 @@ export class Aircraft {
     this.root.visible = false;
   }
 
+  // Advance the 360° loop: eased angular rate (gentle entry/exit, fast over the top). When it
+  // completes, the plane resumes normal flight on the heading it started with.
+  _advanceLoop(dt) {
+    this.loopTimer = Math.max(0, this.loopTimer - dt);
+    const t = 1 - this.loopTimer / this.loopDur;
+    const eased = t * t * (3 - 2 * t); // smoothstep 0..1
+    this.loopAngle = eased * Math.PI * 2;
+    if (this.loopTimer <= 0) {
+      this.loopAngle = 0;
+      this.yaw = this.loopYaw;
+      this.pitch = this.loopPitch;
+      this.bank = 0;
+      this.yawVel = 0;
+      this.pitchVel = 0;
+    }
+  }
+
   _syncOrientation() {
+    if (this.loopTimer > 0) {
+      // Loop: wings-level base attitude, rotated about the plane's own lateral axis
+      _euler.set(this.loopPitch, this.loopYaw, 0, 'YXZ');
+      _flightQuat.setFromEuler(_euler);
+      _loopQuat.setFromAxisAngle(_axisX, this.loopAngle);
+      _flightQuat.multiply(_loopQuat);
+      this.quaternion.copy(_flightQuat);
+      this.forward.set(0, 0, -1).applyQuaternion(_flightQuat).normalize();
+      this.right.set(1, 0, 0).applyQuaternion(_flightQuat).normalize();
+      this.up.set(0, 1, 0).applyQuaternion(_flightQuat).normalize();
+      this.velocity.copy(this.forward).multiplyScalar(this.speed);
+      this.root.position.copy(this.position);
+      this.root.quaternion.copy(this.quaternion);
+      return;
+    }
     let visualRoll = this.bank;
     if (this.rollAnimTimer > 0) {
       // Smooth barrel roll: eases in and out instead of spinning at a constant rate
@@ -631,6 +671,7 @@ export class Aircraft {
       this.pitch = Math.max(-1.2, this.pitch - (0.35 + overY * 0.65) * dt);
     }
 
+    if (this.loopTimer > 0) this._advanceLoop(dt);
     this._syncOrientation();
 
     // Advance position (+ crisp horizontal lateral dodge displacement during Q/E barrel roll!)
@@ -1053,7 +1094,16 @@ export class Aircraft {
     const sec = this.def.secondary;
     this.secondaryCooldown = sec.cooldown;
 
-    if (sec.type === 'dash') {
+    if (sec.type === 'loop') {
+      this.loopTimer = sec.duration;
+      this.loopDur = sec.duration;
+      this.loopAngle = 0;
+      this.loopYaw = this.yaw;
+      // Start from (almost) level flight so the loop stays a clean vertical circle
+      this.loopPitch = THREE.MathUtils.clamp(this.pitch, -0.35, 0.35);
+      this.evadeCooldown = 0;
+      onSecondaryUsed?.('dash', this);
+    } else if (sec.type === 'dash') {
       this.dashTimer = sec.duration;
       this.evadeCooldown = 0; // Reset barrel roll for peak agility!
       this.boostEnergy = Math.min(1, this.boostEnergy + 0.35);

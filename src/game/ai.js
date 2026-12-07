@@ -34,6 +34,9 @@ export class BotAI {
       st.smPitch = 0;
       st.patrolPoint = null;
       st.patrolTimer = 0;
+      st.vmTimer = 2 + Math.random() * 4; // vertical maneuver scheduler
+      st.vmOffset = 0;
+      st.vmTarget = 0;
     }
 
     // Reset transient inputs
@@ -51,7 +54,8 @@ export class BotAI {
     st.burstTimer -= dt;
     if (st.burstTimer <= 0) {
       st.burstOn = !st.burstOn;
-      st.burstTimer = st.burstOn ? 0.55 + Math.random() * 0.75 : 0.25 + Math.random() * 0.45;
+      // Difficulty -2: shorter bursts and longer pauses (was 0.55-1.3s on / 0.25-0.7s off)
+      st.burstTimer = st.burstOn ? 0.4 + Math.random() * 0.5 : 0.55 + Math.random() * 0.6;
     }
 
     // Re-evaluate high-level tactical decision periodically
@@ -144,12 +148,15 @@ export class BotAI {
       const timeToHit = Math.min(1.4, dist / bot.def.primary.speed);
       _leadPos
         .copy(combatTarget.position)
-        .addScaledVector(combatTarget.velocity, timeToHit * 0.82);
+        .addScaledVector(combatTarget.velocity, timeToHit * 0.72);
 
-      // Slight human-like aim imperfection so fights feel lively and fair
-      const jitter = Math.sin(bot.slotIndex * 3.1 + performance.now() * 0.002) * (dist * 0.014);
+      // Human-like aim error (difficulty -2: roughly double the old wobble, on two axes)
+      const tNow = performance.now() * 0.001;
+      const jitter = Math.sin(bot.slotIndex * 3.1 + tNow * 2.0) * (dist * 0.03);
+      const jitter2 = Math.cos(bot.slotIndex * 1.7 + tNow * 1.3) * (dist * 0.022);
       _leadPos.x += jitter;
-      _leadPos.y += jitter * 0.5;
+      _leadPos.y += jitter2;
+      _leadPos.z += jitter * 0.6;
 
       _desiredPos.copy(_leadPos);
       targetAimPos = _leadPos;
@@ -162,15 +169,16 @@ export class BotAI {
         ctrl.throttle = -1;
       }
 
-      // Interceptor dash when closing or evading
-      if (bot.def.secondary.type === 'dash' && bot.secondaryCooldown <= 0 && dist > 260) {
-        ctrl.fireSecondary = true;
+      // Caza loop: when taking fire with an enemy on its tail, loop over the chaser
+      if (bot.def.secondary.type === 'loop' && bot.secondaryCooldown <= 0 && bot.underFireTimer > 0.6 && bot.position.y > 45) {
+        _toTarget.copy(combatTarget.position).sub(bot.position).normalize();
+        if (bot.forward.dot(_toTarget) < -0.3 && Math.random() < dt * 1.5) ctrl.fireSecondary = true;
       }
 
       // Caza guided missiles: fire on a lined-up target at medium range
       if (bot.def.ordnance?.type === 'missiles' && bot.ordnance > 0 && dist > 140 && dist < 480) {
         _toTarget.copy(combatTarget.position).sub(bot.position).normalize();
-        if (bot.forward.dot(_toTarget) > 0.94 && Math.random() < dt * 0.9) ctrl.fireOrdnance = true;
+        if (bot.forward.dot(_toTarget) > 0.95 && Math.random() < dt * 0.4) ctrl.fireOrdnance = true;
       }
     } else if (st.mode === 'PATROL') {
       // Free roam: cruise between objectives at the pilot's own altitude, looking for fights
@@ -240,6 +248,19 @@ export class BotAI {
       }
     }
 
+    // Vertical fighting: every few seconds pick a climb, a dive or level flight, and ease into it,
+    // so dogfights go up and down (yo-yos, zooms) instead of flat circles
+    if (!isLandingApproach && (st.mode === 'DOGFIGHT' || st.mode === 'PATROL')) {
+      st.vmTimer -= dt;
+      if (st.vmTimer <= 0) {
+        const r = Math.random();
+        st.vmTarget = r < 0.38 ? 90 + Math.random() * 90 : r < 0.7 ? -(60 + Math.random() * 70) : 0;
+        st.vmTimer = 3 + Math.random() * 4;
+      }
+      st.vmOffset += (st.vmTarget - st.vmOffset) * (1 - Math.exp(-1.2 * dt));
+      _desiredPos.y += st.vmOffset;
+    }
+
     // Gentle personal wander so formations never fly on rails (not during attacks / landing)
     if (!isLandingApproach && st.mode !== 'DOGFIGHT' && st.mode !== 'STRIKE') {
       const t = performance.now() * 0.001;
@@ -298,10 +319,10 @@ export class BotAI {
     const pitchError = desiredPitch - bot.pitch;
 
     // Human-like stick: proportional, then eased toward the target input (no frame-to-frame snaps)
-    const gain = st.mode === 'DOGFIGHT' || st.mode === 'STRIKE' ? 2.0 : 1.5;
+    const gain = st.mode === 'DOGFIGHT' || st.mode === 'STRIKE' ? 1.7 : 1.5; // difficulty -2 (was 2.0)
     const wantYaw = THREE.MathUtils.clamp(yawError * gain, -1, 1);
     const wantPitch = THREE.MathUtils.clamp(pitchError * (gain + 0.2), -1, 1);
-    const ease = 1 - Math.exp(-(st.mode === 'DOGFIGHT' ? 6 : 3.5) * dt);
+    const ease = 1 - Math.exp(-(st.mode === 'DOGFIGHT' ? 4.2 : 3.5) * dt); // slower reactions (was 6)
     st.smYaw += (wantYaw - st.smYaw) * ease;
     st.smPitch += (wantPitch - st.smPitch) * ease;
     ctrl.yaw = st.smYaw;
@@ -310,7 +331,7 @@ export class BotAI {
     // Evasive weave if actively taking sustained fire
     if (bot.underFireTimer > 0.9 && st.mode !== 'DOGFIGHT') {
       ctrl.yaw = THREE.MathUtils.clamp(ctrl.yaw + Math.sin(performance.now() * 0.005 + bot.slotIndex) * 0.65, -1, 1);
-      if (bot.def.secondary.type === 'dash' && bot.secondaryCooldown <= 0) {
+      if (bot.def.secondary.type === 'loop' && bot.secondaryCooldown <= 0 && bot.position.y > 45 && Math.random() < dt * 0.8) {
         ctrl.fireSecondary = true;
       }
     }
@@ -339,7 +360,7 @@ export class BotAI {
       if (dist > 15 && dist < bot.def.primary.range * 0.92) {
         _toTarget.divideScalar(dist);
         const align = bot.forward.dot(_toTarget);
-        if (align > 0.965 && st.burstOn) {
+        if (align > 0.972 && st.burstOn) {
           ctrl.firePrimary = true;
         }
         // Secondary weapons (missiles / rockets)
@@ -481,10 +502,10 @@ export class BotAI {
     // 3. Evaluate enemy aircraft nearby based on class role
     const engageRange =
       bot.classId === 'caza'
-        ? 470
+        ? 420
         : bot.classId === 'artillado'
-          ? 270
-          : 250;
+          ? 250
+          : 230;
 
     let bestEnemy = null;
     let bestEnemyScore = -Infinity;

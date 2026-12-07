@@ -1306,7 +1306,10 @@ export class GameEngine {
       this.camMouseX += (this.mouseNorm.x - this.camMouseX) * exp(16);
       this.camMouseY += (this.mouseNorm.y - this.camMouseY) * exp(16);
 
-      _camRight.crossVectors(this.camDir, _worldUp);
+      // During the Caza loop the camera rolls with the plane (its "up"), otherwise sky-up
+      if (!this._camUpRef) this._camUpRef = new THREE.Vector3(0, 1, 0);
+      this._camUpRef.lerp(p.loopTimer > 0 ? p.up : _worldUp, exp(p.loopTimer > 0 ? 9 : 5)).normalize();
+      _camRight.crossVectors(this.camDir, this._camUpRef);
       if (_camRight.lengthSq() > 0.001) {
         _camRight.normalize();
       } else {
@@ -1319,7 +1322,8 @@ export class GameEngine {
         .copy(p.position)
         .addScaledVector(this.camDir, -this.camDist)
         .addScaledVector(_camRight, -this.camSide);
-      this.camPos.y = Math.max(4, this.camPos.y + heightUp);
+      this.camPos.addScaledVector(this._camUpRef, heightUp);
+      this.camPos.y = Math.max(4, this.camPos.y);
 
       this.camLook
         .copy(this.camPos)
@@ -1331,7 +1335,7 @@ export class GameEngine {
       const targetCamRoll = THREE.MathUtils.clamp(p.bank * 0.13, -0.18, 0.18);
       this.camRoll += (targetCamRoll - this.camRoll) * exp(9.0);
       this.camera.up
-        .copy(_worldUp)
+        .copy(this._camUpRef)
         .multiplyScalar(Math.cos(this.camRoll))
         .addScaledVector(_camRight, -Math.sin(this.camRoll))
         .normalize();

@@ -1066,7 +1066,8 @@ export class WeaponSystem {
         const dist = Math.max(0, Math.sqrt(dSq) - target.def.hitRadius);
         const falloff = Math.max(0.2, 1 - dist / Math.max(1, p.splashRadius));
         const airMult = target.isShip ? 1 : p.airDamageMult || 1;
-        const dmg = Math.max(6 * airMult, Math.round(p.damage * airMult * 0.72 * falloff));
+        // Minimum splash scales with the shell (rapid light shells must not get a flat 6 per hit)
+        const dmg = Math.max(Math.min(6, p.damage * 0.4) * airMult, Math.round(p.damage * airMult * 0.72 * falloff * 10) / 10);
         if (p.kind === 'bomb' && target.isShip && target.type === 'sub') {
           target.forceSurface?.(8.5);
         }
@@ -1080,7 +1081,7 @@ export class WeaponSystem {
         const dSq = base.turretWorldPos.distanceToSquared(p.pos);
         if (dSq <= rSq) {
           const falloff = Math.max(0.25, 1 - Math.sqrt(dSq) / (p.splashRadius + 5));
-          const dmg = Math.max(8, Math.round(p.damage * p.turretDamageMult * 0.85 * falloff));
+          const dmg = Math.max(Math.min(8, p.damage * p.turretDamageMult * 0.5), Math.round(p.damage * p.turretDamageMult * 0.85 * falloff));
           onStructureDamage(p.owner, base, dmg, p.pos);
         }
       }

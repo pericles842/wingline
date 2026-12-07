@@ -155,7 +155,7 @@ Lo que se mantiene igual:
 
 | Clase | Clic derecho |
 |---|---|
-| Caza | 3 misiles guiados al avión fijado |
+| Caza | 3 misiles guiados al avión fijado (la F es el looping 360°) |
 | Artillado | 3 bombas antibuque con gravedad (120 de daño en área). En pantalla un rombo amarillo marca dónde van a caer. También dañan submarinos sumergidos cercanos. |
 | Enjambre | 3 pulsos de sonar que revelan los submarinos enemigos en 480 m durante 14 s |
 
@@ -174,9 +174,9 @@ Lo que se mantiene igual:
 
 - **Puntería contra aviones (estilo BF1):** el círculo rojo usa anticipación en línea recta, suavizada para que se deslice con el enemigo sin temblar; las balas van exactamente a ese punto. Asistencia al poner el cursor a menos de 48 px del círculo (antes 36); sobre el círculo las armas pueden desviarse unos 30° del morro (antes 26°). La ayuda principal es invisible: las balas del jugador tienen 1,6 m extra de margen contra aviones. Si el enemigo está fuera del alcance de tus balas, el círculo se ve atenuado (el Caza fija a 650 m pero sus balas llegan a 480 m).
 - **Submarino sumergido = camuflaje total:** sumergido es invisible e inmune a todo (balas, torpedos, cargas de profundidad, bombas). El sonar del destructor solo detecta submarinos en superficie. Disparar sí te delata: aunque estés sumergido, apareces en el radar y los marcadores enemigos durante unos segundos (≈5 s tras un torpedo, ≈6 s tras la salva) y luego vuelves al anonimato; ese aviso no te hace vulnerable. Solo un **Enjambre** (radar pasivo a 280 m o pulso de sonar) puede detectarte bajo el agua; mientras te tenga detectado, las cargas y las bombas sí te dañan. Al salir a respirar vuelves a ser detectable.
-- **Artillado (cañón 37 mm):** proyectil más rápido (360 → 470 m/s) y más preciso (dispersión 0.015 → 0.008), pero hace menos daño a aviones (16 → 11,2, también la explosión). El daño a barcos y torretas no cambia.
+- **Artillado (cañón 37 mm), en prueba:** misma cadencia y balística que el Caza (12 disparos/s, 480 m/s). El daño se reparte entre más disparos para mantener el daño por segundo: 4,5 por disparo (3,2 a aviones, unos 38/s; antes unos 31/s) y unos 7,5 a barcos y torretas (unos 90/s, igual que antes; el destructor mantiene su resistencia extra). Explosión de 4 m (antes 7). Los mínimos de daño por explosión ahora son proporcionales al proyectil.
 - **Disparos iguales para todos:** Enjambre y Artillado usan la balística del Caza (480 m/s, dispersión 0.008). Cada avión mantiene su daño y su cadencia.
-- **Giroscopio (avión):** horizonte artificial minimalista abajo en el centro. Muestra la inclinación y el cabeceo (marcas cada 10°), la escala de inclinación arriba, el símbolo del avión fijo y el rumbo debajo. En los barcos va una brújula (cinta con los puntos cardinales y las bases A–D en su dirección).
+- **Giroscopio (avión):** minimalista, abajo en el centro y sin tarjeta: anillo fino, línea de horizonte (gira con la inclinación y sube o baja con el cabeceo) sobre un tinte oscuro muy suave, dos marcas de cabeceo a ±20°, el símbolo del avión, un punto amarillo de inclinación y el rumbo debajo. En los barcos, una brújula en cinta con las bases A–D.
 - **Enjambre más ágil:** el tonel (Q / E) se recarga en 1,3 s (el resto de aviones, 2,6 s).
 - **Bots más humanos:** cada piloto tiene su altura de crucero (110–300 m; techo 360 m), mandos suavizados, un ligero deambular y decisiones cada 1,4–2,7 s. Uno de cada tres patrulla libre entre bases buscando combate; capturar pesa menos y a las bases tranquilas no se lanzan en picado.
 - **Barcos de la IA más humanos:** cambian de rumbo con menos frecuencia (cada 2,6–4,2 s), timón y máquinas suavizados (mantienen el rumbo en vez de corregir sin parar), un ligero deambular alrededor de su destino y un tiempo de reacción de 0,7–1,6 s antes del primer disparo a un objetivo nuevo.
@@ -185,6 +185,13 @@ Lo que se mantiene igual:
 - **Artillado:** vida 120 → 100.
 - **Gráficos en modo rápido por defecto** (resolución 1×, sin postproceso); con G se pasa a Alto.
 - **Bug del cuadrado negro:** los cubos opacos de humo y restos que quedaban pegados a la cámara tapaban la pantalla; ahora se encogen y desaparecen al acercarse a ella.
+- **Caza: F = Looping 360°** (antes era un impulso de velocidad): endereza las alas y hace un looping vertical completo en ~2,1 s. Termina con el mismo rumbo, cabeceo y altura con los que empezó, y la cámara gira con el avión al pasar boca abajo. Recarga de 6,5 s. Los bots Caza lo usan para quitarse a un enemigo de la cola cuando les disparan.
+- **Nubes altas:** la capa alta pasa de 8 a 12 nubes, algo más grandes y a 240–300 m, para poder volar por encima de ellas (techo 420 m).
+- **Bots: combate vertical y dificultad −2:** en combate y patrulla eligen cada 3–7 s subir (+90–180 m), picar (−60–130 m) o nivelarse, y entran en ello suavemente. Son menos precisos: el doble de error al apuntar, anticipación más corta, ráfagas más cortas con pausas más largas, reacción más lenta, misiles con menos frecuencia y menor distancia para entrar en combate.
+- **Rendimiento (HUD):** el canvas del HUD no usa `shadowBlur` (era la causa de la caída de ~60 a ~30 FPS); el contraste del texto se hace con un contorno fino. Los círculos del panel solo se repintan cuando su valor cambia al menos un 1 %. En la misma escena de prueba se pasó de 22–24 a 60 FPS.
+- **Rendimiento (agua):** la distancia a la costa se precalcula al cargar en una textura de 256×256; el shader del agua solo hace el cálculo exacto cerca de la orilla, en vez de recorrer 32 formas en cada píxel.
+- **Vida de los aviones:** Caza 70 (antes 58), Enjambre 64 (antes 72), Artillado 100.
+- **Marcadores de base:** fondo oscuro con borde blanco fino (estilo del menú), letra en el color del dueño y barra de color debajo.
 - **Panel inferior derecho con círculos:** las barras del avión y del barco ahora son indicadores circulares. La vida/casco es el círculo grande; velocidad/máquinas, impulso/turbo, armas y oxígeno son círculos pequeños con su estado al lado. Sin recuadro: el contraste lo da un degradado desde el borde inferior de la pantalla (el mismo lenguaje que el menú), más un disco oscuro detrás de cada círculo y avisos en tarjetas con borde blanco fino.
 ### Pendiente o ideas
 

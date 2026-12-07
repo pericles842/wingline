@@ -382,7 +382,7 @@ body.is-flying button {
 .elim-feed {
   position: fixed;
   left: 50%;
-  bottom: 124px; /* above the gyroscope / compass at the bottom centre */
+  bottom: 128px; /* above the gyroscope / compass at the bottom centre */
   transform: translateX(-50%);
   z-index: 16;
   display: flex;

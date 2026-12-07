@@ -641,7 +641,8 @@ function buildClouds() {
     }
   };
   tryPlace(15, 118, 160, 0.9, 1.2, 210, 1050);
-  tryPlace(8, 250, 315, 1.35, 1.65, 310, 1150);
+  // High deck (was 8): a few more, a bit lower and bigger, so you can climb over them (ceiling 420m)
+  tryPlace(12, 240, 300, 1.4, 1.8, 290, 1150);
 
   for (let i = 0; i < specs.length; i++) {
     const sp = specs[i];
@@ -1983,6 +1984,44 @@ export class World {
     this.oceanUniforms.uShoreA = { value: shoreA };
     this.oceanUniforms.uShoreB = { value: shoreB };
 
+    // PERFORMANCE: the shore distance used to be a 32-box loop for EVERY water pixel.
+    // Islands are static, so bake a coarse distance field once (256², ~10m texels). The shader
+    // reads it with one texture fetch and only runs the exact loop near the coast (< 48m),
+    // where foam needs metre precision. Stored conservatively (minus half a texel diagonal).
+    {
+      const N = 256;
+      const EXT = 1260;
+      const step = (EXT * 2) / N;
+      const halfDiag = step * 0.7072;
+      const data = new Uint8Array(N * N);
+      const nS = Math.min(shores.length, MAX_SHORES);
+      for (let j = 0; j < N; j++) {
+        const pz = -EXT + (j + 0.5) * step;
+        for (let i = 0; i < N; i++) {
+          const px = -EXT + (i + 0.5) * step;
+          let sd = 1e5;
+          for (let k = 0; k < nS; k++) {
+            const a = shoreA[k];
+            const cs = shoreB[k];
+            const dx0 = px - a.x;
+            const dz0 = pz - a.y;
+            const dx = dx0 * cs.x - dz0 * cs.y;
+            const dz = dx0 * cs.y + dz0 * cs.x;
+            const qx = Math.abs(dx) - a.z + 4;
+            const qz = Math.abs(dz) - a.w + 4;
+            const r = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - 4;
+            if (r < sd) sd = r;
+          }
+          data[j * N + i] = Math.max(0, Math.min(255, Math.floor(sd - halfDiag)));
+        }
+      }
+      const tex = new THREE.DataTexture(data, N, N, THREE.RedFormat, THREE.UnsignedByteType);
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      this.oceanUniforms.uShoreTex = { value: tex };
+    }
+
     const vertexShader = /* glsl */ `
       #include <common>
       #include <shadowmap_pars_vertex>
@@ -2029,6 +2068,7 @@ export class World {
       uniform int uShoreCount;
       uniform vec4 uShoreA[MAX_SHORES];
       uniform vec2 uShoreB[MAX_SHORES];
+      uniform sampler2D uShoreTex;
 
       varying vec3 vWorldPos;
       varying float vFogDepth;
@@ -2087,8 +2127,12 @@ export class World {
         float radial = length(wp);
         vec3 base = mix(uBaseColor, uDeepColor * 0.92, smoothstep(950.0, 1900.0, radial) * 0.6);
 
-        // Skip shore SDF loop completely outside the island arena (massive GPU win!)
-        float sd = radial < 1260.0 ? shoreDist(wp) : 200.0;
+        // Shore distance: baked coarse field everywhere; exact SDF loop only near the coast
+        float sd = 200.0;
+        if (radial < 1260.0) {
+          float coarse = texture2D(uShoreTex, wp / 2520.0 + 0.5).r * 255.0;
+          sd = coarse < 48.0 ? shoreDist(wp) : coarse;
+        }
         float shallow = 1.0 - smoothstep(0.0, 80.0, sd);
         base = mix(base, uShallowColor, shallow * shallow * 0.9);
 

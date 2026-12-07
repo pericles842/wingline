@@ -16,14 +16,14 @@ export const AIRCRAFT_CLASSES = {
     id: 'caza',
     name: 'Caza',
     role: 'Interceptor',
-    summary: 'Alta velocidad y giro cerrado. Su impulso rompe misiles y recarga el tonel.',
+    summary: 'Alta velocidad y giro cerrado. Con F hace un looping de 360° para quitarse enemigos de la cola.',
     stats: {
       speed: 96,
       agility: 96,
-      armor: 46,
+      armor: 60,
       capture: 55
     },
-    maxHp: 58,
+    maxHp: 70, // was 58: the Caza now outlasts the Enjambre
     minSpeed: 54,
     cruiseSpeed: 84,
     maxSpeed: 112,
@@ -44,12 +44,12 @@ export const AIRCRAFT_CLASSES = {
       muzzles: [[-1.6, -0.1, -2.2], [1.6, -0.1, -2.2]],
       boltSize: [0.42, 0.42, 5.4]
     },
+    // F: full 360° vertical loop (was a speed dash). Ends on the same heading and speed.
     secondary: {
-      type: 'dash',
-      name: 'Impulso + Evasión',
+      type: 'loop',
+      name: 'Looping 360°',
       cooldown: 6.5,
-      duration: 1.8,
-      speedBonus: 42
+      duration: 2.1
     },
     // Right-click ordnance: limited ammo, refilled only on a carrier / supply landing (or respawn)
     ordnance: { type: 'missiles', name: 'Misiles guiados', count: 3, speed: 250, damage: 30, turnRate: 2.4, range: 820, interval: 0.45 },
@@ -101,10 +101,10 @@ export const AIRCRAFT_CLASSES = {
     stats: {
       speed: 80,
       agility: 82,
-      armor: 64,
+      armor: 52,
       capture: 100
     },
-    maxHp: 72,
+    maxHp: 64, // was 72: the Enjambre is the more fragile support plane
     minSpeed: 46,
     cruiseSpeed: 76,
     maxSpeed: 102,
@@ -209,18 +209,22 @@ export const AIRCRAFT_CLASSES = {
     hitRadius: 5.7,
     primary: {
       name: 'Cañón 37mm HE',
-      fireRate: 2.8,
-      damage: 16,
+      // Test: Caza fire rate (was 2.8/s, 16 dmg). Damage spread over more shots so DPS stays
+      // close: ~38/s vs planes (was ~31), ~90/s vs ships & turrets (unchanged)
+      fireRate: 12,
+      damage: 4.5,
       // Same ballistics as the Caza (were 360 m/s, spread 0.015) so the shells connect...
       speed: 480,
       range: 540,
       spread: 0.008,
-      splashRadius: 7,
+      splashRadius: 4,
       noProxDetonate: true,
-      // ...paid for with less damage to aircraft only (16 -> ~11); ships & turrets unchanged
+      // ...with less damage to aircraft only; ships & turrets keep their damage per second
       airDamageMult: 0.7,
-      shipDamageMult: 2.0,
-      turretDamageMult: 2.0,
+      // 4.5 x 4.15 = 18.7 per hit; hulls take 40% of hits under 20 -> 7.5 (12/s ~ 90/s, as before,
+      // and the destroyer keeps its extra resistance)
+      shipDamageMult: 4.15,
+      turretDamageMult: 1.66,
       muzzles: [[-0.75, -0.45, -2.9], [0.75, -0.45, -2.9]],
       boltSize: [0.7, 0.7, 3.8]
     },
