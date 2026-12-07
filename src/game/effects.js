@@ -1,8 +1,12 @@
 import * as THREE from 'three';
 import { PALETTE, WORLD } from './constants.js';
 
-const MAX_SOLID = 1000;
-const MAX_FIRE = 700;
+const MAX_SOLID = 1200;
+const MAX_FIRE = 800;
+// Ship wakes and bow spray emit ~1000 foam blocks/s. They used to share the solid pool with
+// explosions, recycling every slot in under a second, so explosion smoke and wreckage vanished
+// abruptly. Foam now has its own pool and can never steal explosion particles.
+const MAX_FOAM = 1100;
 const MAX_FLASH_LIGHTS = 1;
 
 const _cStart = new THREE.Color();
@@ -30,6 +34,13 @@ export class VoxelEffects {
     this.fireMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.fireMesh.frustumCulled = false;
 
+    // 3. Sea foam / wake blocks (separate pool, see MAX_FOAM)
+    this.foamMesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0xffffff }), MAX_FOAM);
+    this.foamMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.foamMesh.frustumCulled = false;
+    this.foamParticles = [];
+    this.foamCursor = 0;
+
     this.solidParticles = [];
     this.solidCursor = 0;
     this.fireParticles = [];
@@ -40,9 +51,11 @@ export class VoxelEffects {
 
     this._initPool(this.solidParticles, this.solidMesh, MAX_SOLID);
     this._initPool(this.fireParticles, this.fireMesh, MAX_FIRE);
+    this._initPool(this.foamParticles, this.foamMesh, MAX_FOAM);
 
     scene.add(this.solidMesh);
     scene.add(this.fireMesh);
+    scene.add(this.foamMesh);
 
     // 3. Pooled dynamic PointLights for explosion & fireball illumination
     this.flashLights = [];
@@ -170,6 +183,7 @@ export class VoxelEffects {
         size: 1,
         endSize: 0.01,
         peak: 0,
+        hold: 0,
         life: 0,
         maxLife: 1,
         gravity: 0,
@@ -192,16 +206,36 @@ export class VoxelEffects {
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
 
+  // Ring allocation, but skip over live particles (up to 12 slots) so long-lived explosion
+  // smoke/wreckage is only overwritten when the pool is truly full
+  _pickSlot(arr, cursor, max) {
+    let idx = cursor;
+    for (let n = 0; n < 12; n++) {
+      const i = (cursor + n) % max;
+      if (!arr[i].active) {
+        idx = i;
+        break;
+      }
+    }
+    return idx;
+  }
+
   _allocSolid(opts) {
-    const idx = this.solidCursor;
-    this.solidCursor = (this.solidCursor + 1) % MAX_SOLID;
+    const idx = this._pickSlot(this.solidParticles, this.solidCursor, MAX_SOLID);
+    this.solidCursor = (idx + 1) % MAX_SOLID;
     this._writeParticle(this.solidParticles[idx], this.solidMesh, idx, opts);
   }
 
   _allocFire(opts) {
-    const idx = this.fireCursor;
-    this.fireCursor = (this.fireCursor + 1) % MAX_FIRE;
+    const idx = this._pickSlot(this.fireParticles, this.fireCursor, MAX_FIRE);
+    this.fireCursor = (idx + 1) % MAX_FIRE;
     this._writeParticle(this.fireParticles[idx], this.fireMesh, idx, opts);
+  }
+
+  _allocFoam(opts) {
+    const idx = this._pickSlot(this.foamParticles, this.foamCursor, MAX_FOAM);
+    this.foamCursor = (idx + 1) % MAX_FOAM;
+    this._writeParticle(this.foamParticles[idx], this.foamMesh, idx, opts);
   }
 
   _writeParticle(p, mesh, idx, opts) {
@@ -221,6 +255,7 @@ export class VoxelEffects {
     p.size = opts.size ?? 1;
     p.endSize = opts.endSize ?? 0.02;
     p.peak = opts.peak ?? 0;
+    p.hold = opts.hold ?? 0;
     p.life = 0;
     p.maxLife = opts.maxLife ?? 0.6;
     p.gravity = opts.gravity ?? 0;
@@ -668,7 +703,7 @@ export class VoxelEffects {
     const n = size > 2 ? 6 : 2;
     for (let i = 0; i < n; i++) {
       const spread = size * 1.2;
-      this._allocSolid({
+      this._allocFoam({
         x: pos.x + (Math.random() - 0.5) * spread,
         y: WORLD.WATER_Y + 0.25,
         z: pos.z + (Math.random() - 0.5) * spread,
@@ -691,7 +726,7 @@ export class VoxelEffects {
     // Low-altitude twin foam wake & spray kicked up by aircraft skimming over the sea!
     for (const side of [-1, 1]) {
       const offset = 3.2 + Math.random() * 2.5;
-      this._allocSolid({
+      this._allocFoam({
         x: pos.x + rightVec.x * side * offset,
         y: WORLD.WATER_Y + 0.55,
         z: pos.z + rightVec.z * side * offset,
@@ -920,7 +955,8 @@ export class VoxelEffects {
         vrz: (Math.random() - 0.5) * 9,
         size: (2.3 + Math.random() * 2.4) * scale,
         endSize: 0.1,
-        maxLife: 0.52 + Math.random() * 0.48,
+        maxLife: 0.8 + Math.random() * 0.6,
+        hold: 0.3,
         gravity: 13,
         drag: 0.92,
         colorShift: true,
@@ -947,7 +983,7 @@ export class VoxelEffects {
         vry: (Math.random() - 0.5) * 18,
         size: (0.68 + Math.random() * 0.55) * scale,
         endSize: 0.05,
-        maxLife: 0.65 + Math.random() * 0.55,
+        maxLife: 0.9 + Math.random() * 0.8,
         gravity: -36,
         drag: 0.97,
         colorShift: true,
@@ -1004,7 +1040,8 @@ export class VoxelEffects {
         vrz: (Math.random() - 0.5) * 14,
         size: (0.95 + Math.random() * 1.15) * scale,
         endSize: 0.08,
-        maxLife: 1.15 + Math.random() * 0.85,
+        maxLife: 1.6 + Math.random() * 1.0,
+        hold: 0.45,
         gravity: -48,
         drag: 0.985,
         splashOnWater: true,
@@ -1029,7 +1066,7 @@ export class VoxelEffects {
         size: (1.4 + Math.random() * 1.0) * scale,
         peak: (3.6 + Math.random() * 2.2) * scale,
         endSize: 0.2,
-        maxLife: 1.5 + Math.random() * 0.9,
+        maxLife: 2.2 + Math.random() * 1.2,
         gravity: 7,
         drag: 0.93,
         color: i % 3 === 0 ? 0x46505b : i % 3 === 1 ? 0x58636f : 0x76838f
@@ -1051,7 +1088,7 @@ export class VoxelEffects {
         size: 1.6 * scale,
         peak: (4.2 + Math.random() * 2.4) * scale,
         endSize: 0.3,
-        maxLife: 3.2 + Math.random() * 1.6,
+        maxLife: 4.2 + Math.random() * 1.8,
         gravity: 1.5,
         drag: 0.97,
         color: i % 2 === 0 ? 0x56616d : 0x707c88
@@ -1312,8 +1349,26 @@ export class VoxelEffects {
           const k = (t - 0.22) / 0.78;
           s = p.peak + (p.endSize - p.peak) * k * k;
         }
+      } else if (p.hold > 0) {
+        const k = t <= p.hold ? 0 : (t - p.hold) / (1 - p.hold);
+        s = p.size + (p.endSize - p.size) * k * k;
       } else {
         s = p.size + (p.endSize - p.size) * t * t;
+      }
+
+      // Near-camera fade: opaque smoke/debris cubes that end up right on the lens used to cover
+      // the screen as a flickering dark square. Shrink them away as the camera gets close.
+      const cam = this._camPos;
+      if (cam) {
+        const cdx = p.x - cam.x;
+        const cdy = p.y - cam.y;
+        const cdz = p.z - cam.z;
+        const near = s * 1.6 + 3;
+        const dSq = cdx * cdx + cdy * cdy + cdz * cdz;
+        if (dSq < near * near * 4) {
+          const k = Math.max(0, (Math.sqrt(dSq) - near) / near);
+          s *= Math.min(1, k);
+        }
       }
 
       dummy.position.set(p.x, p.y, p.z);
@@ -1341,9 +1396,11 @@ export class VoxelEffects {
     if (colorDirty && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
 
-  update(dt) {
+  update(dt, camPos = null) {
+    this._camPos = camPos;
     this._updatePool(dt, this.solidParticles, this.solidMesh, MAX_SOLID);
     this._updatePool(dt, this.fireParticles, this.fireMesh, MAX_FIRE);
+    this._updatePool(dt, this.foamParticles, this.foamMesh, MAX_FOAM);
 
     for (const slot of this.flashLights) {
       if (slot.peakIntensity <= 0) continue;
@@ -1406,7 +1463,8 @@ export class VoxelEffects {
     const dummy = this._dummy;
     for (const [arr, mesh, count] of [
       [this.solidParticles, this.solidMesh, MAX_SOLID],
-      [this.fireParticles, this.fireMesh, MAX_FIRE]
+      [this.fireParticles, this.fireMesh, MAX_FIRE],
+      [this.foamParticles, this.foamMesh, MAX_FOAM]
     ]) {
       for (let i = 0; i < count; i++) {
         arr[i].active = false;

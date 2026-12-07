@@ -2201,11 +2201,12 @@ export class World {
 
     // Compact diamond of 4 Control Points (A, B, C, D), ~470u apart.
     // B sits on the blue side, D on the red side, A and C are the contested flanks.
+    // Bases spread out (≈530m from the centre, was ≈330m) so the whole map gets used
     const LAYOUT = {
-      A: new THREE.Vector3(-211, 0, -253),
-      B: new THREE.Vector3(-253, 0, 211),
-      C: new THREE.Vector3(211, 0, 253),
-      D: new THREE.Vector3(253, 0, -211)
+      A: new THREE.Vector3(-338, 0, -405),
+      B: new THREE.Vector3(-405, 0, 338),
+      C: new THREE.Vector3(338, 0, 405),
+      D: new THREE.Vector3(405, 0, -338)
     };
 
     const islandA = buildIslandLighthouse(LAYOUT.A.x, LAYOUT.A.z);
@@ -2235,10 +2236,11 @@ export class World {
 
     // 4 Carriers: 2 permanent Home Carriers + 2 capturable Fleet Carriers on the outer flanks
     const carrierSpecs = [
-      { id: 'HOME_BLUE', name: 'Portaaviones Azul', team: TEAM.BLUE, capturable: false, pos: new THREE.Vector3(-630, 0, 525) },
-      { id: 'HOME_RED', name: 'Portaaviones Rojo', team: TEAM.RED, capturable: false, pos: new THREE.Vector3(630, 0, -525) },
-      { id: 'P1', name: 'Portaaviones Norte', team: TEAM.NEUTRAL, capturable: true, pos: new THREE.Vector3(-448, 0, -538) },
-      { id: 'P2', name: 'Portaaviones Sur', team: TEAM.NEUTRAL, capturable: true, pos: new THREE.Vector3(448, 0, 538) }
+      // Pushed outward with the bases so no carrier sits on top of a capture zone
+      { id: 'HOME_BLUE', name: 'Portaaviones Azul', team: TEAM.BLUE, capturable: false, pos: new THREE.Vector3(-760, 0, 620) },
+      { id: 'HOME_RED', name: 'Portaaviones Rojo', team: TEAM.RED, capturable: false, pos: new THREE.Vector3(760, 0, -620) },
+      { id: 'P1', name: 'Portaaviones Norte', team: TEAM.NEUTRAL, capturable: true, pos: new THREE.Vector3(-560, 0, -700) },
+      { id: 'P2', name: 'Portaaviones Sur', team: TEAM.NEUTRAL, capturable: true, pos: new THREE.Vector3(560, 0, 700) }
     ];
 
     for (const sp of carrierSpecs) {

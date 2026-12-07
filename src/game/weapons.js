@@ -60,6 +60,7 @@ export class WeaponSystem {
         splashRadius: 0,
         noProxDetonate: false,
         shipDamageMult: 1,
+        airDamageMult: 1,
         fromDrone: false,
         turretDamageMult: 1,
         markDuration: 0,
@@ -191,6 +192,7 @@ export class WeaponSystem {
     p.splashRadius = opts.splashRadius || 0;
     p.noProxDetonate = !!opts.noProxDetonate;
     p.shipDamageMult = opts.shipDamageMult || 1;
+    p.airDamageMult = opts.airDamageMult || 1;
     p.fromDrone = !!opts.fromDrone;
     p.turretDamageMult = opts.turretDamageMult || 1;
     p.markDuration = opts.markDuration || 0;
@@ -275,6 +277,7 @@ export class WeaponSystem {
       splashRadius: weaponSpec.splashRadius || 0,
       noProxDetonate: !!weaponSpec.noProxDetonate,
       shipDamageMult: weaponSpec.shipDamageMult || 1,
+      airDamageMult: weaponSpec.airDamageMult || 1,
       turretDamageMult: weaponSpec.turretDamageMult || 1,
       markDuration: weaponSpec.markDuration || 0,
       designatesTarget: !!weaponSpec.designatesTarget,
@@ -708,7 +711,10 @@ export class WeaponSystem {
       for (const target of aircraftList) {
         if (!target.alive || target.team === p.team) continue;
         if (target.submerged) continue; // submarines under water are immune to guns
-        const r = target.def.hitRadius + (p.kind === 'bullet' ? 1.15 : 2.2);
+        // Player bullets vs aircraft get +1.6m of forgiveness (Battlefield-style generous air hitboxes):
+        // near-misses that visually clip the plane count as hits (AI bullets keep the strict radius)
+        const forgive = p.kind === 'bullet' && p.owner?.isPlayer && !target.isShip ? 1.6 : 0;
+        const r = target.def.hitRadius + (p.kind === 'bullet' ? 1.15 : 2.2) + forgive;
         const distSq = target.isShip
           ? target.segmentDistSq(p.prevPos, p.pos)
           : pointSegmentDistSq(
@@ -753,7 +759,9 @@ export class WeaponSystem {
           p.owner.designatedTimer = 7.5;
         }
 
-        const dealt = hitPlane.isShip ? Math.round(p.damage * (p.shipDamageMult || 1)) : p.damage;
+        const dealt = hitPlane.isShip
+          ? Math.round(p.damage * (p.shipDamageMult || 1))
+          : p.damage * (p.airDamageMult || 1);
         onDamage(p.owner, hitPlane, dealt, p.pos, p.fromDrone);
 
         if (p.splashRadius > 0) {
@@ -1038,7 +1046,8 @@ export class WeaponSystem {
   _applySplash(p, aircraftList, world, onDamage, onStructureDamage, excludePlane = null, excludeBase = null) {
     for (const target of aircraftList) {
       if (!target.alive || target.team === p.team || target === excludePlane) continue;
-      if (target.submerged && p.kind !== 'bomb') continue; // bombs also shake submarines below
+      // Bombs also shake submarines below, but only ones an Enjambre has spotted
+      if (target.submerged && (p.kind !== 'bomb' || target.isCloaked?.())) continue;
       const effR = p.splashRadius + target.def.hitRadius;
       const dSq = target.isShip
         ? target.segmentDistSq(p.prevPos, p.pos)
@@ -1056,7 +1065,8 @@ export class WeaponSystem {
       if (dSq <= effR * effR) {
         const dist = Math.max(0, Math.sqrt(dSq) - target.def.hitRadius);
         const falloff = Math.max(0.2, 1 - dist / Math.max(1, p.splashRadius));
-        const dmg = Math.max(6, Math.round(p.damage * 0.72 * falloff));
+        const airMult = target.isShip ? 1 : p.airDamageMult || 1;
+        const dmg = Math.max(6 * airMult, Math.round(p.damage * airMult * 0.72 * falloff));
         if (p.kind === 'bomb' && target.isShip && target.type === 'sub') {
           target.forceSurface?.(8.5);
         }

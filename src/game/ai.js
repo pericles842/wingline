@@ -26,6 +26,15 @@ export class BotAI {
 
     const st = bot.aiState;
     const ctrl = bot.controls;
+    // Personality: own cruise altitude, wander phase, smoothed stick (human-like inputs)
+    if (st.cruiseAlt === undefined) {
+      st.cruiseAlt = 110 + Math.random() * 190;
+      st.wanderSeed = Math.random() * 100;
+      st.smYaw = 0;
+      st.smPitch = 0;
+      st.patrolPoint = null;
+      st.patrolTimer = 0;
+    }
 
     // Reset transient inputs
     ctrl.yaw = 0;
@@ -48,7 +57,7 @@ export class BotAI {
     // Re-evaluate high-level tactical decision periodically
     st.decisionTimer -= dt;
     if (st.decisionTimer <= 0 || (st.target && !st.target.alive)) {
-      st.decisionTimer = 0.75 + Math.random() * 0.65;
+      st.decisionTimer = 1.4 + Math.random() * 1.3;
       this._chooseDecision(bot, aircraftList, world, dominationTeam);
     }
 
@@ -105,7 +114,7 @@ export class BotAI {
     } else if (st.mode === 'STRIKE' && combatTarget && combatTarget.isShip) {
       // Strafing run on an enemy ship: line up low over the water and rake the hull
       if (combatTarget.type === 'sub' && combatTarget.revealTimer <= 0) st.decisionTimer = 0;
-      if (combatTarget.submerged && !(combatTarget.revealTimer > 0 && bot.ordnance > 0)) st.decisionTimer = 0;
+      if (combatTarget.submerged && !(combatTarget.revealTimer > 0 && bot.ordnance > 0 && !combatTarget.isCloaked?.())) st.decisionTimer = 0;
       const dist = bot.position.distanceTo(combatTarget.position);
       const tHit = Math.min(1.6, dist / bot.def.primary.speed);
       _leadPos.copy(combatTarget.position).addScaledVector(combatTarget.velocity, tHit);
@@ -163,6 +172,29 @@ export class BotAI {
         _toTarget.copy(combatTarget.position).sub(bot.position).normalize();
         if (bot.forward.dot(_toTarget) > 0.94 && Math.random() < dt * 0.9) ctrl.fireOrdnance = true;
       }
+    } else if (st.mode === 'PATROL') {
+      // Free roam: cruise between objectives at the pilot's own altitude, looking for fights
+      st.patrolTimer -= dt;
+      if (!st.patrolPoint || st.patrolTimer <= 0 || bot.position.distanceTo(st.patrolPoint) < 90) {
+        const b1 = world.bases[Math.floor(Math.random() * world.bases.length)];
+        const b2 = world.bases[Math.floor(Math.random() * world.bases.length)];
+        const t = Math.random();
+        st.patrolPoint = (st.patrolPoint || new THREE.Vector3()).set(
+          b1.position.x + (b2.position.x - b1.position.x) * t + (Math.random() - 0.5) * 260,
+          st.cruiseAlt + (Math.random() - 0.5) * 60,
+          b1.position.z + (b2.position.z - b1.position.z) * t + (Math.random() - 0.5) * 260
+        );
+        st.patrolTimer = 9 + Math.random() * 8;
+      }
+      _desiredPos.copy(st.patrolPoint);
+      ctrl.throttle = 0.3;
+      if (!combatTarget) combatTarget = this._findNearestEnemy(bot, aircraftList, 360);
+      if (combatTarget) {
+        const dist = bot.position.distanceTo(combatTarget.position);
+        const tHit = Math.min(1.2, dist / bot.def.primary.speed);
+        _leadPos.copy(combatTarget.position).addScaledVector(combatTarget.velocity, tHit * 0.8);
+        targetAimPos = _leadPos;
+      }
     } else {
       // CAPTURE / DEFEND base orbit
       const base = st.objectiveBase || world.getForwardBase?.() || world.bases[0];
@@ -171,9 +203,11 @@ export class BotAI {
         bot.position.z - base.position.z
       );
       if (baseDist > base.radius * 0.92) {
-        _desiredPos.set(base.position.x, 72 + (bot.slotIndex % 3) * 14, base.position.z);
-        ctrl.throttle = 1;
-        if (baseDist > 340 && bot.boostEnergy > 0.55) ctrl.boost = true;
+        // Transit high at own cruise altitude; only descend for the final approach
+        const approachY = baseDist > base.radius * 2.2 ? st.cruiseAlt : 80 + (bot.slotIndex % 3) * 14;
+        _desiredPos.set(base.position.x, approachY, base.position.z);
+        ctrl.throttle = 0.6;
+        if (baseDist > 520 && bot.boostEnergy > 0.8) ctrl.boost = true;
       } else {
         // Orbit smoothly inside capture cylinder well below the 155m capture ceiling
         this._computeBaseOrbitPoint(bot, base, 64 + (bot.slotIndex % 3) * 16, _desiredPos);
@@ -206,6 +240,14 @@ export class BotAI {
       }
     }
 
+    // Gentle personal wander so formations never fly on rails (not during attacks / landing)
+    if (!isLandingApproach && st.mode !== 'DOGFIGHT' && st.mode !== 'STRIKE') {
+      const t = performance.now() * 0.001;
+      _desiredPos.x += Math.sin(t * 0.23 + st.wanderSeed) * 45;
+      _desiredPos.z += Math.cos(t * 0.19 + st.wanderSeed * 1.3) * 45;
+      _desiredPos.y += Math.sin(t * 0.31 + st.wanderSeed * 0.7) * 18;
+    }
+
     // Apply separation from very close friendly planes so squadrons look natural
     _sep.set(0, 0, 0);
     for (const other of aircraftList) {
@@ -227,7 +269,7 @@ export class BotAI {
     // Clamp desired altitude into comfortable flight band (relaxed during intentional runway landing)
     if (!isLandingApproach) {
       const desiredGround = world.getGroundHeight(_desiredPos.x, _desiredPos.z, 18);
-      _desiredPos.y = THREE.MathUtils.clamp(_desiredPos.y, Math.max(36, desiredGround + 28), 255);
+      _desiredPos.y = THREE.MathUtils.clamp(_desiredPos.y, Math.max(36, desiredGround + 28), WORLD.MAX_ALTITUDE - 60);
     }
 
     // Anti-camp avoidance: veer smoothly away from the opposing team's restricted spawn/supply zones
@@ -255,8 +297,15 @@ export class BotAI {
     const desiredPitch = Math.atan2(_toTarget.y, Math.max(12, horizDist));
     const pitchError = desiredPitch - bot.pitch;
 
-    ctrl.yaw = THREE.MathUtils.clamp(yawError * 2.2, -1, 1);
-    ctrl.pitch = THREE.MathUtils.clamp(pitchError * 2.4, -1, 1);
+    // Human-like stick: proportional, then eased toward the target input (no frame-to-frame snaps)
+    const gain = st.mode === 'DOGFIGHT' || st.mode === 'STRIKE' ? 2.0 : 1.5;
+    const wantYaw = THREE.MathUtils.clamp(yawError * gain, -1, 1);
+    const wantPitch = THREE.MathUtils.clamp(pitchError * (gain + 0.2), -1, 1);
+    const ease = 1 - Math.exp(-(st.mode === 'DOGFIGHT' ? 6 : 3.5) * dt);
+    st.smYaw += (wantYaw - st.smYaw) * ease;
+    st.smPitch += (wantPitch - st.smPitch) * ease;
+    ctrl.yaw = st.smYaw;
+    ctrl.pitch = st.smPitch;
 
     // Evasive weave if actively taking sustained fire
     if (bot.underFireTimer > 0.9 && st.mode !== 'DOGFIGHT') {
@@ -325,7 +374,7 @@ export class BotAI {
     for (const s of this.navalTargets) {
       if (!s.alive || s.team === bot.team) continue;
       if (s.type === 'sub' && s.revealTimer <= 0) continue;
-      if (s.submerged && !(bot.classId === 'artillado' && bot.ordnance > 0 && s.revealTimer > 0)) continue;
+      if (s.submerged && !(bot.classId === 'artillado' && bot.ordnance > 0 && s.revealTimer > 0 && !s.isCloaked?.())) continue;
       const dSq = bot.position.distanceToSquared(s.position);
       if (dSq < bestD) {
         bestD = dSq;
@@ -410,10 +459,10 @@ export class BotAI {
       const dist = Math.hypot(bot.position.x - b.position.x, bot.position.z - b.position.z);
       let score = -dist * 0.0014;
 
-      if (b.owner === TEAM.NEUTRAL) score += isCarrier ? 1.85 : 2.3;
-      else if (b.owner !== team) score += isCarrier ? 1.55 : 1.95;
+      if (b.owner === TEAM.NEUTRAL) score += isCarrier ? 1.3 : 1.6;
+      else if (b.owner !== team) score += isCarrier ? 1.05 : 1.3;
       else if (b.contested || (team === TEAM.BLUE ? b.redWeight > 0 : b.blueWeight > 0)) {
-        score += isCarrier ? 2.0 : 2.6; // defend friendly objective under attack!
+        score += isCarrier ? 1.6 : 2.1; // defend friendly objective under attack
       } else {
         score += 0.1;
       }
@@ -482,6 +531,17 @@ export class BotAI {
 
     if (bestEnemy && (!wantsObjective || bot.position.distanceTo(bestEnemy.position) < 165)) {
       st.mode = 'DOGFIGHT';
+      st.target = bestEnemy;
+      return;
+    }
+
+    // Free pilots (1 in 3, plus anyone when the objective is calm) roam high instead of
+    // piling onto a base; contested/enemy bases still pull the capture classes in
+    const objectiveHot = bestBase.contested || bestBase.owner !== team;
+    const freePilot = bot.slotIndex % 3 === 2 && !(wantsObjective && bestBase.contested);
+    if (freePilot || (!objectiveHot && bestBaseScore < 1.2)) {
+      if (st.mode !== 'PATROL') st.patrolPoint = null;
+      st.mode = 'PATROL';
       st.target = bestEnemy;
     } else {
       st.mode = 'CAPTURE';

@@ -23,14 +23,16 @@ const _toEnemy = new THREE.Vector3();
 const _leadProj = new THREE.Vector3();
 const _toHit = new THREE.Vector3();
 const _shipFx = new THREE.Vector3();
+const _rawAccel = new THREE.Vector3(); // scratch: raw lead offset
 const wrapCam = (a) => (a > Math.PI ? a - Math.PI * 2 : a < -Math.PI ? a + Math.PI * 2 : a);
 
 export class GameEngine {
   constructor(container) {
     this.container = container;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.fastMode = false;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    // Graphics default to FAST mode (pixel ratio 1, no post-processing); G switches to HIGH
+    this.fastMode = true;
+    this.renderer.setPixelRatio(1);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -119,6 +121,10 @@ export class GameEngine {
     this.aimRayDir = new THREE.Vector3(0, 0, -1);
     this.aimPoint = new THREE.Vector3(0, 60, -300);
     this.leadAssistActive = false;
+    // Lead point shared by the guns and the HUD pip (the red circle is exactly where bullets go)
+    this.leadInfo = { valid: false, point: new THREE.Vector3(), inRange: true };
+    this._leadTarget = null;
+    this._leadOffset = new THREE.Vector3();
     this.cloudMist = 0;
     this.pendingEvade = 0;
     this.scoreboardOpen = false;
@@ -287,7 +293,7 @@ export class GameEngine {
       const d = Math.hypot(s.position.x - plane.position.x, s.position.z - plane.position.z);
       if (d <= spec.radius) {
         s.revealTimer = Math.max(s.revealTimer, spec.duration);
-        s.revealReason = 'sonar';
+        s.revealReason = 'radar'; // Enjambre detection: the only thing that exposes a dived sub
         found++;
       }
     }
@@ -461,9 +467,8 @@ export class GameEngine {
     c.fireTertiary = s.type === 'destroyer' && this.mouseDownRight;
     if (this.pendingDive && s.type === 'sub') {
       s.wantDive = !s.wantDive;
-      // Diving after an attack kicks off a quick vanish (unless locked by radar/sonar!)
+      // Dive splash; an attack reveal keeps running and fades out a few seconds after diving
       if (s.wantDive) {
-        if (s.revealReason === 'attack') s.revealTimer = Math.min(s.revealTimer, 1.5);
         this.effects.spawnWaterSplash(s.position.clone().setY(0.5), 10);
       }
     }
@@ -477,8 +482,14 @@ export class GameEngine {
       let look = 0;
       if (this.keys.has('KeyQ')) look += 1;
       if (this.keys.has('KeyE')) look -= 1;
+      // Aim-follow camera: the view starts turning as soon as the cursor leaves the central half of
+      // the screen (was only the outer 12%), with an eased ramp, so aiming broadside or astern
+      // no longer needs Q / E
       const ex = Math.abs(this.mouseNorm.x);
-      if (ex > 0.76) look -= Math.sign(this.mouseNorm.x) * ((ex - 0.76) / 0.24) * 1.1;
+      if (ex > 0.5) {
+        const k = (ex - 0.5) / 0.5;
+        look -= Math.sign(this.mouseNorm.x) * k * k * 1.35;
+      }
       this.navalCamYaw = wrapCam(this.navalCamYaw + look * 2.25 * dt);
     }
     // Smooth vertical camera tilt following mouse Y (crucial for Destroyer AA & horizon scanning!)
@@ -657,26 +668,30 @@ export class GameEngine {
 
     // Smart ballistic lead-pip convergence assist when crosshair hovers near locked target's lead circle!
     this.leadAssistActive = false;
+    this.leadInfo.valid = false;
     const activePlayer = this.mode === 'naval' ? this.playerShip : this.player;
     if (activePlayer && activePlayer.alive && this.lockedTarget && this.lockedTarget.alive) {
-      const projSpeed =
-        activePlayer.isShip
-          ? activePlayer.type === 'destroyer' && activePlayer.playerSeat === 'gunner'
-            ? activePlayer.def.aa.speed
-            : activePlayer.def.primary.speed
-          : activePlayer.def.primary.speed;
+      const gunner = activePlayer.isShip && activePlayer.type === 'destroyer' && activePlayer.playerSeat === 'gunner';
+      const weapon = activePlayer.isShip
+        ? gunner
+          ? activePlayer.def.aa
+          : activePlayer.def.main || activePlayer.def.primary
+        : activePlayer.def.primary;
+      const projSpeed = gunner ? activePlayer.def.aa.speed : activePlayer.def.primary.speed;
       const dist = activePlayer.position.distanceTo(this.lockedTarget.position);
-      const tHit = dist / projSpeed;
-      const leadWorld = _toEnemy
-        .copy(this.lockedTarget.position)
-        .addScaledVector(this.lockedTarget.velocity, tHit);
+      const leadWorld = this._solveLead(activePlayer, this.lockedTarget, projSpeed, _toEnemy);
       if (this.lockedTarget.isShip) leadWorld.y = Math.max(1.8, leadWorld.y + 1.8);
+      this.leadInfo.valid = true;
+      this.leadInfo.point.copy(leadWorld);
+      // Out of gun range -> the HUD dims the pip (Caza locks at 650m but its guns reach 480m)
+      this.leadInfo.inRange = !weapon?.range || activePlayer.position.distanceTo(leadWorld) <= weapon.range * 1.02;
       const leadProj = _leadProj.copy(leadWorld).project(this.camera);
       if (leadProj.z < 1) {
         const lx = (leadProj.x * 0.5 + 0.5) * w;
         const ly = (-leadProj.y * 0.5 + 0.5) * h;
         const pxDist = Math.hypot(lx - this.mousePos.x, ly - this.mousePos.y);
-        if (pxDist < (activePlayer.isShip ? 46 : 36)) {
+        // Wider snap so "cursor on the red circle" reliably engages the assist
+        if (pxDist < (activePlayer.isShip ? 46 : 48)) {
           this.aimPoint.copy(leadWorld);
           this.leadAssistActive = true;
           return;
@@ -688,6 +703,26 @@ export class GameEngine {
     }
 
     this.aimPoint.copy(this.camera.position).addScaledVector(this.aimRayDir, 360);
+  }
+
+  // Stable lead: straight-line intercept (iterated time of flight), and the lead OFFSET is
+  // smoothed so the red circle glides with the target instead of twitching every time the
+  // enemy rolls or jinks. Guns and HUD pip use this same point.
+  _solveLead(shooter, target, speed, out) {
+    let t = shooter.position.distanceTo(target.position) / speed;
+    for (let i = 0; i < 3; i++) {
+      out.copy(target.position).addScaledVector(target.velocity, t);
+      t = shooter.position.distanceTo(out) / speed;
+    }
+    _rawAccel.copy(out).sub(target.position); // raw lead offset
+    if (target !== this._leadTarget) {
+      this._leadTarget = target;
+      this._leadOffset.copy(_rawAccel);
+    } else {
+      const dt = Math.min(0.035, this.smoothDt || 0.016);
+      this._leadOffset.lerp(_rawAccel, 1 - Math.exp(-6 * dt));
+    }
+    return out.copy(target.position).add(this._leadOffset);
   }
 
   _applyPlayerInput() {
@@ -1556,6 +1591,11 @@ export class GameEngine {
           );
         }
       },
+      onAirResupply: (plane) => {
+        if (!plane.isPlayer) return;
+        this.sound.playCaptureTick(2);
+        this.hud.pushBaseEventFeedback('DESTRUCTOR ALIADO', '+1 MUNICIÓN ESPECIAL · REPARANDO', 'base');
+      },
       onNavalRecoil: (amount) => {
         this.shakeTime = Math.max(this.shakeTime, 0.14);
         this.shakeIntensity = Math.max(this.shakeIntensity, amount);
@@ -1678,7 +1718,7 @@ export class GameEngine {
     }
 
     // 5. Update voxel particle effects
-    this.effects.update(dt);
+    this.effects.update(dt, this.camera.position);
 
     // 6. Audio engine hum & smooth cloud pass-through mist
     if (this.mode === 'flying' && this.player.alive) {
@@ -1725,6 +1765,8 @@ export class GameEngine {
       this.hud.setQualityLabel(this.fastMode, this._fpsValue);
     }
 
+    this.hud.leadInfo = this.leadInfo;
+    this.player.aimAssist = this.leadAssistActive && this.mode === 'flying';
     this.hud.update(dt, {
       tickets: this.tickets,
       bleedingTeam: this.bleedingTeam,

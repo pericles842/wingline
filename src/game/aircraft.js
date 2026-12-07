@@ -512,7 +512,7 @@ export class Aircraft {
       this.evadeTimer = 0.52;
       this.rollAnimTimer = ROLL_ANIM_TIME;
       this.evadeDir = ctrl.evade > 0 ? -1 : 1;
-      this.evadeCooldown = 2.6;
+      this.evadeCooldown = this.def?.evadeCooldown ?? 2.6; // Enjambre is the agile one (1.3s)
     }
     if (this.evadeTimer > 0) {
       this.evadeTimer = Math.max(0, this.evadeTimer - dt);
@@ -815,7 +815,8 @@ export class Aircraft {
       _tmpPos.set(m[0], m[1], m[2]).applyQuaternion(this.quaternion).add(this.position);
 
       if (aimPoint) {
-        this._computeConvergedDir(_tmpPos, aimPoint, 0.895, _tmpDir);
+        // On the lead pip the guns may swing a little further off the nose (≈30° instead of 26°)
+        this._computeConvergedDir(_tmpPos, aimPoint, this.isPlayer && this.aimAssist ? 0.865 : 0.895, _tmpDir);
       } else {
         _tmpDir.copy(this.forward);
       }

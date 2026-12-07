@@ -382,7 +382,7 @@ body.is-flying button {
 .elim-feed {
   position: fixed;
   left: 50%;
-  bottom: 16%;
+  bottom: 124px; /* above the gyroscope / compass at the bottom centre */
   transform: translateX(-50%);
   z-index: 16;
   display: flex;
@@ -1339,4 +1339,308 @@ body.is-flying button {
 .settings-toggle:hover {
   background: #ffffff;
   color: var(--ink);
+}
+
+/* =====================================================================
+   CIRCULAR GAUGES (bottom-right flight panel)
+   Same elements as the old bars; each .bar-track becomes a ring and the
+   .bar-fill draws its arc from --p (0-100, set by hud.js). Hull = big ring.
+   ===================================================================== */
+.flight-panel {
+  width: 236px;
+}
+
+.gauge-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.gauge-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.gauge .bar-track {
+  position: relative;
+  border-radius: 50%;
+  background: none;
+  overflow: visible;
+}
+
+.gauge-big {
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.gauge-big .bar-track {
+  width: 70px;
+  height: 70px;
+}
+
+.gauge-small {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.gauge-small .bar-track {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+}
+
+.gauge .bar-fill {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100%;
+  border-radius: 50%;
+  transition: none;
+  background: conic-gradient(var(--c, #ffffff) calc(var(--p, 100) * 1%), rgba(255, 255, 255, 0.16) 0) !important;
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5.5px));
+}
+
+.gauge-small .bar-fill {
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3.5px));
+}
+
+.gauge .bar-fill.hp { --c: #ffffff; }
+.gauge .bar-fill.hp.low { --c: var(--red); }
+.gauge .bar-fill.boost { --c: var(--amber); }
+.gauge .bar-fill.secondary { --c: var(--teal); }
+.gauge .bar-fill.speed { --c: #74c0fc; }
+.gauge .bar-fill.speed.braking { --c: rgba(255, 255, 255, 0.5); }
+.gauge .bar-fill.speed.accelerating { --c: #ffffff; }
+.gauge .bar-fill.speed.boosting { --c: var(--amber); }
+
+.gauge .speed-tick {
+  display: none;
+}
+
+.gauge-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.gauge-big .bar-label {
+  justify-content: center;
+}
+
+.gauge-small .bar-label {
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+}
+
+.gauge-small .bar-label > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* No backdrop box: gauges and text float directly over the scene (shadows keep them readable) */
+.flight-panel {
+  background: none;
+  border: none;
+  padding: 0;
+  gap: 8px;
+  text-shadow: 0 1px 2px rgba(5, 12, 20, 0.85), 0 0 6px rgba(5, 12, 20, 0.45);
+}
+
+.flight-panel .flight-numbers {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.flight-panel .gauge .bar-track {
+  filter: drop-shadow(0 0 2px rgba(5, 12, 20, 0.7));
+}
+
+.flight-panel .mini-key {
+  background: rgba(5, 12, 20, 0.35);
+}
+
+.flight-panel .gauge .bar-fill {
+  background: conic-gradient(var(--c, #ffffff) calc(var(--p, 100) * 1%), rgba(5, 12, 20, 0.38) 0) !important;
+}
+
+/* Professional corner scrim: soft dark falloff behind the gauges (no hard box edges) */
+.flight-panel::before {
+  content: '';
+  position: absolute;
+  right: -16px;
+  bottom: -16px;
+  width: 470px;
+  height: 340px;
+  background: radial-gradient(circle 430px at 100% 100%, rgba(8, 16, 26, 0.66) 0%, rgba(8, 16, 26, 0.4) 45%, rgba(8, 16, 26, 0) 100%);
+  z-index: -1;
+  pointer-events: none;
+}
+
+/* Instrument look: each ring sits on a dark disc so the arc always has contrast */
+.flight-panel .gauge .bar-track {
+  background: radial-gradient(circle, rgba(8, 16, 26, 0.55) 0%, rgba(8, 16, 26, 0.42) 100%);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08) inset;
+  filter: none;
+}
+
+.flight-panel .metric-label,
+.flight-panel .bar-label {
+  letter-spacing: 0.08em;
+}
+
+.flight-panel .metric-val.small {
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+/* =====================================================================
+   FROSTED GLASS BACKDROPS (minimal): blurred scene + soft dark tint,
+   feathered edges (no border, no hard line). Sit under the HUD canvas.
+   ===================================================================== */
+.hud-glass {
+  position: fixed;
+  z-index: 4;
+  pointer-events: none;
+  border-radius: 16px;
+  background: rgba(6, 12, 20, 0.3);
+  -webkit-backdrop-filter: blur(10px) saturate(1.05);
+  backdrop-filter: blur(10px) saturate(1.05);
+  -webkit-mask-image:
+    linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%),
+    linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%),
+    linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+  mask-composite: intersect;
+}
+
+/* Minimap glass: follows the radar frame's visibility */
+.hud-glass-map {
+  left: 4px;
+  bottom: 4px;
+  width: 220px;
+  height: 244px;
+}
+
+.radar-frame.hidden + .hud-glass-map {
+  display: none;
+}
+
+/* Flight panel: replace the corner gradient with the same glass, hugging the panel */
+.flight-panel::before {
+  right: -14px;
+  bottom: -14px;
+  left: -14px;
+  top: -14px;
+  width: auto;
+  height: auto;
+  border-radius: 16px;
+  background: rgba(6, 12, 20, 0.3);
+  -webkit-backdrop-filter: blur(10px) saturate(1.05);
+  backdrop-filter: blur(10px) saturate(1.05);
+  -webkit-mask-image:
+    linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%),
+    linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%),
+    linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+  mask-composite: intersect;
+}
+
+/* Lighter text shadow now that the glass provides contrast */
+.flight-panel {
+  text-shadow: 0 1px 2px rgba(5, 12, 20, 0.6);
+}
+
+/* Subtler, wider glass: lighter tint + softer blur, long feather (≈60px) so it melts into the
+   scene like AAA HUDs instead of reading as a dark patch. Still only around each HUD group. */
+.hud-glass,
+.flight-panel::before {
+  background: rgba(6, 12, 20, 0.17);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  border-radius: 40px;
+  -webkit-mask-image:
+    linear-gradient(to right, transparent 0, #000 60px, #000 calc(100% - 60px), transparent 100%),
+    linear-gradient(to bottom, transparent 0, #000 60px, #000 calc(100% - 60px), transparent 100%);
+  mask-image:
+    linear-gradient(to right, transparent 0, #000 60px, #000 calc(100% - 60px), transparent 100%),
+    linear-gradient(to bottom, transparent 0, #000 60px, #000 calc(100% - 60px), transparent 100%);
+}
+
+.hud-glass-map {
+  left: -40px;
+  bottom: -40px;
+  width: 316px;
+  height: 336px;
+}
+
+.flight-panel::before {
+  left: -50px;
+  top: -50px;
+  right: -40px;
+  bottom: -40px;
+}
+
+.flight-panel {
+  text-shadow: 0 1px 2px rgba(5, 12, 20, 0.7);
+}
+
+/* =====================================================================
+   HUD CONTRAST = MENU LANGUAGE
+   Same treatment as the deploy menu: one linear gradient from the screen
+   edge (here the bottom), dark at the edge and fading to clear; no blur,
+   no boxes. Crisp white text and thin white-bordered chips sit on top.
+   ===================================================================== */
+.hud-glass-map {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: auto;
+  width: auto;
+  height: 300px;
+  border-radius: 0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+  background: linear-gradient(
+    0deg,
+    rgba(10, 22, 36, 0.62) 0%,
+    rgba(10, 22, 36, 0.34) 34%,
+    rgba(10, 22, 36, 0) 100%
+  );
+}
+
+#hud-glass-ship,
+.flight-panel::before {
+  display: none !important;
+}
+
+.flight-panel {
+  text-shadow: 0 1px 2px rgba(5, 12, 20, 0.45);
+}
+
+.flight-panel .metric-label,
+.flight-panel .bar-label {
+  color: rgba(255, 255, 255, 0.72);
 }

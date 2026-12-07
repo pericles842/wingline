@@ -40,7 +40,11 @@ export const SHIP_TYPES = {
     },
     salvo: { reload: 8.5, damage: 56, splashRadius: 18, speed: 390, spread: 0.018 },
     aa: { speed: 620, damage: 6.5, range: 440, spread: 0.018, boltSize: [0.4, 0.4, 5.0], rate: 11.5 },
-    depth: { reload: 3.8, damage: 165, radius: 46 }
+    depth: { reload: 3.4, damage: 165, radius: 50 },
+    // Anti-submarine sonar (was 190m: subs out-ranged it with 740m torpedoes and were never found)
+    sonarRange: 250,
+    // Mobile resupply: friendly aircraft flying low nearby get repaired and slowly re-armed
+    support: { radius: 150, maxAlt: 120, heal: 5, ordnanceEvery: 9 }
   },
   boat: {
     id: 'boat',
@@ -90,9 +94,10 @@ export const SHIP_TYPES = {
     camDist: 38,
     camHeight: 13,
     primary: { speed: 112 },
-    torpedo: { speed: 112, damage: 155, range: 740, reload: 3.4, turnRate: 0.58, salvoReload: 11.0 },
-    oxygenDrain: 1 / 28, // 28s max dive -> must surface to breathe (keeps subs balanced!)
-    oxygenRefill: 1 / 6.5
+    // Balance: 155 dmg every 3.4s + homing + invisibility made subs the best destroyer killer in the game
+    torpedo: { speed: 112, damage: 140, range: 740, reload: 4.2, turnRate: 0.58, salvoReload: 14.0 },
+    oxygenDrain: 1 / 24, // 24s max dive -> must surface to breathe (keeps subs counterable)
+    oxygenRefill: 1 / 7.5
   }
 };
 
@@ -180,7 +185,134 @@ const C = {
   subDeck: 0x5c6b78
 };
 
-// Balanced, crisp voxel ships matching Wingline's aircraft craft: layered silhouettes, clean architectural lines, zero visual noise
+// ---- Voxel hull generator -------------------------------------------------------------------
+// The hulls used to be a handful of huge smooth slabs (a 32 m box), so they never read as voxel
+// art like the aircraft do. Hulls are now sampled on a real block grid: stepped bows, V-shaped
+// bottoms and round submarine sections come out as visible voxel staircases, and every block gets
+// its own slight tone so the grid reads at any distance. Only surface blocks are emitted.
+
+function hash3(x, y, z) {
+  const h = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
+  return h - Math.floor(h);
+}
+
+function tint(hex, k) {
+  const r = Math.min(255, Math.max(0, Math.round(((hex >> 16) & 255) * k)));
+  const g = Math.min(255, Math.max(0, Math.round(((hex >> 8) & 255) * k)));
+  const b = Math.min(255, Math.max(0, Math.round((hex & 255) * k)));
+  return (r << 16) | (g << 8) | b;
+}
+
+function voxelize(out, grid, inside, paint) {
+  const { x0, nx, vx, y0, ny, vy, z0, nz, vz } = grid;
+  const occ = new Uint8Array(nx * ny * nz);
+  const id = (i, j, k) => (k * ny + j) * nx + i;
+  for (let k = 0; k < nz; k++) {
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        occ[id(i, j, k)] = inside(x0 + (i + 0.5) * vx, y0 + (j + 0.5) * vy, z0 + (k + 0.5) * vz) ? 1 : 0;
+      }
+    }
+  }
+  const filled = (i, j, k) => i >= 0 && i < nx && j >= 0 && j < ny && k >= 0 && k < nz && occ[id(i, j, k)] === 1;
+  for (let k = 0; k < nz; k++) {
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        if (!occ[id(i, j, k)]) continue;
+        const top = !filled(i, j + 1, k);
+        const exposed =
+          top || !filled(i - 1, j, k) || !filled(i + 1, j, k) || !filled(i, j, k - 1) || !filled(i, j, k + 1);
+        if (!exposed) continue;
+        const x = x0 + (i + 0.5) * vx;
+        const y = y0 + (j + 0.5) * vy;
+        const z = z0 + (k + 0.5) * vz;
+        const base = paint(x, y, z, top, i, j, k);
+        // Per-block tone so the voxel grid is always visible (like the aircraft blocks)
+        out.push({ x, y, z, sx: vx, sy: vy, sz: vz, color: tint(base, 0.94 + hash3(x, y, z) * 0.1) });
+      }
+    }
+  }
+}
+
+function destroyerHull(b, tc) {
+  voxelize(
+    b,
+    { x0: -4.4, nx: 8, vx: 1.1, y0: -1.5, ny: 5, vy: 1.0, z0: -28.2, nz: 45, vz: 1.15 },
+    (x, y, z) => {
+      const zf = -28.0;
+      const za = 23.2;
+      if (z < zf || z > za) return false;
+      const tb = clamp((z - zf) / 15, 0, 1);
+      const ts = clamp((za - z) / 4.5, 0, 1);
+      let hw = 4.45 * (0.12 + 0.88 * Math.pow(tb, 0.62)) * (0.86 + 0.14 * ts);
+      const deckTop = z < -19 ? 3.5 : 2.5; // raised forecastle
+      if (y > deckTop) return false;
+      hw *= 0.45 + 0.55 * clamp((y + 1.5) / 2.6, 0, 1); // V-shaped bottom
+      return Math.abs(x) <= hw;
+    },
+    (x, y, z, top, i, j, k) => {
+      if (y < -0.6) return C.waterline;
+      if (top) return (i + k) % 2 === 0 ? C.deck : tint(C.deck, 0.94);
+      if (y > 2.6) return C.white; // forecastle bulwark
+      if (y > 1.6) return C.hull;
+      if (y > 0.6) return (z > -17.5 && z < -12.5) || (z > 13 && z < 17) ? tc : C.hullDark;
+      return C.hull;
+    }
+  );
+}
+
+function boatHull(b, tc, ts) {
+  voxelize(
+    b,
+    { x0: -3.12, nx: 8, vx: 0.78, y0: -1.3, ny: 5, vy: 0.8, z0: -15.4, nz: 31, vz: 0.85 },
+    (x, y, z) => {
+      const zf = -15.2;
+      const za = 10.4;
+      if (z < zf || z > za) return false;
+      const tb = clamp((z - zf) / 9, 0, 1);
+      let hw = 3.1 * (0.1 + 0.9 * Math.pow(tb, 0.55));
+      const deckTop = z < -9 ? 2.7 : 1.9; // raised planing bow
+      if (y > deckTop) return false;
+      hw *= 0.4 + 0.6 * clamp((y + 1.3) / 2.0, 0, 1);
+      return Math.abs(x) <= hw;
+    },
+    (x, y, z, top, i) => {
+      if (y < -0.5) return C.waterline;
+      if (top) return i % 2 === 0 ? C.deckWood : tint(C.deckWood, 0.9); // planks run fore-aft
+      if (y > 1.9) return tc;
+      if (y > 1.1) return z > -9.4 && z < -5 ? tc : C.white;
+      if (y > 0.3) return ts; // chine stripe
+      return C.white;
+    }
+  );
+}
+
+function subHull(b) {
+  voxelize(
+    b,
+    { x0: -2.88, nx: 8, vx: 0.72, y0: -2.0, ny: 6, vy: 0.72, z0: -18.4, nz: 46, vz: 0.8 },
+    (x, y, z) => {
+      const zf = -18.2;
+      const za = 18.0;
+      if (z < zf || z > za) return false;
+      const tn = clamp((z - zf) / 5.5, 0, 1);
+      const tt = clamp((za - z) / 8, 0, 1);
+      const prof = Math.sqrt(tn) * (0.25 + 0.75 * Math.sqrt(tt));
+      if (prof < 0.05) return false;
+      const rx = 2.7 * prof;
+      const ry = 1.95 * prof;
+      const dy = y - 0.1;
+      return (x * x) / (rx * rx) + (dy * dy) / (ry * ry) <= 1;
+    },
+    (x, y, z, top) => {
+      if (top && Math.abs(x) < 1.2) return C.subDeck;
+      if (y < -0.5) return C.hullDark;
+      return C.subHull;
+    }
+  );
+}
+
+// Voxel ships matching Wingline's aircraft: block-grid hulls + chunky superstructure blocks
 function shipBoxes(type, team) {
   const tc = TEAM_META[team].primary;
   const ts = TEAM_META[team].secondary;
@@ -189,28 +321,12 @@ function shipBoxes(type, team) {
   const box = (x, y, z, sx, sy, sz, color) => b.push({ x, y, z, sx, sy, sz, color });
 
   if (type === 'destroyer') {
-    // 1. Sleek multi-stepped warship hull + red waterline keel + flared bow
-    box(0, 0.35, 0.5, 8.6, 3.6, 32.0, C.hull);
-    box(0, -1.1, 0.5, 8.75, 0.78, 32.6, C.waterline);
-    box(0, 0.75, -17.5, 7.2, 3.8, 5.2, C.hull);
-    box(0, 1.25, -21.8, 5.0, 3.6, 4.4, C.hull);
-    box(0, 1.7, -25.2, 2.8, 3.2, 3.2, C.white);
-    box(0, 2.0, -27.4, 1.3, 2.6, 1.8, tc);
-    box(0, -0.9, -19.2, 6.4, 0.7, 7.6, C.waterline);
-    box(0, 0.45, 18.8, 7.4, 3.2, 5.0, C.hullDark);
-    box(0, 0.55, 22.0, 5.6, 2.8, 2.0, C.hullDark);
-    // Side armor belt + bold team stripes + gunwale trim
-    box(0, 0.9, 0.5, 9.0, 0.65, 28.0, C.hullDark);
-    box(0, 1.55, -14.8, 8.85, 0.9, 4.6, tc);
-    box(0, 1.55, 14.5, 8.85, 0.85, 3.6, tc);
-    box(0, 2.34, 0.4, 8.0, 0.32, 35.4, C.deck);
-    box(0, 2.72, -19.8, 6.2, 0.34, 8.0, C.white);
-    box(-4.1, 2.55, 0.5, 0.28, 0.42, 30.0, C.white);
-    box(4.1, 2.55, 0.5, 0.28, 0.42, 30.0, C.white);
-    // Bow anchor hawse + capstan
-    box(0, 3.15, -22.2, 1.2, 0.65, 1.2, C.gunDark);
-    box(-2.8, 1.8, -21.2, 0.35, 0.8, 0.8, C.black);
-    box(2.8, 1.8, -21.2, 0.35, 0.8, 0.8, C.black);
+    // 1. Voxel hull (stepped bow, raised forecastle, V bottom, team bands) + deck rails + capstan
+    destroyerHull(b, tc);
+    box(-4.15, 2.72, 3.0, 0.28, 0.42, 31.0, C.white);
+    box(4.15, 2.72, 3.0, 0.28, 0.42, 31.0, C.white);
+    box(0, 3.85, -23.0, 1.3, 0.7, 1.3, C.gunDark);
+    box(0, 4.0, -27.0, 0.9, 1.2, 0.9, tc); // jackstaff block
 
     // 2. Layered architectural bridge + wing balconies + panoramic visor
     box(0, 3.85, -8.0, 6.2, 3.0, 7.6, C.white);
@@ -258,20 +374,11 @@ function shipBoxes(type, team) {
       box(sx, 3.45, 20.4, 0.9, 0.65, 0.8, C.black);
     }
   } else if (type === 'boat') {
-    // 1. Sleek fast-attack stepped hull + red waterline + flared pointed bow + chine stripes
-    box(0, 0.3, 1.2, 6.2, 2.5, 16.0, C.white);
-    box(0, -0.9, 1.0, 6.32, 0.65, 16.5, C.waterline);
-    box(0, 0.65, -8.4, 5.0, 2.6, 4.4, C.white);
-    box(0, 0.95, -11.8, 3.2, 2.4, 3.4, C.white);
-    box(0, 1.2, -14.2, 1.5, 2.0, 2.0, tc);
-    box(0, -0.75, -10.2, 4.2, 0.6, 5.4, C.waterline);
-    box(0, 1.25, -7.2, 6.38, 0.72, 4.4, tc);
-    box(0, 0.75, 1.4, 6.42, 0.42, 14.4, ts);
-    // Warm wooden deck + crisp white side coamings
-    box(0, 1.78, 0.0, 5.6, 0.28, 19.4, C.deckWood);
-    box(-2.85, 2.02, 0.5, 0.24, 0.36, 15.8, C.white);
-    box(2.85, 2.02, 0.5, 0.24, 0.36, 15.8, C.white);
-    box(0, 1.98, -7.2, 2.9, 0.4, 2.9, C.hull); // forward deck gun ring
+    // 1. Voxel planing hull (raised bow, V bottom, chine stripe, wooden plank deck) + coamings
+    boatHull(b, tc, ts);
+    box(-2.85, 2.08, 0.5, 0.24, 0.36, 15.8, C.white);
+    box(2.85, 2.08, 0.5, 0.24, 0.36, 15.8, C.white);
+    box(0, 2.0, -7.2, 2.9, 0.4, 2.9, C.hull); // forward deck gun ring
 
     // 2. Sculpted stepped pilothouse with panoramic wrap-around glass
     box(0, 3.05, 1.9, 4.4, 2.2, 6.4, C.white);
@@ -300,22 +407,11 @@ function shipBoxes(type, team) {
     box(-1.5, 2.15, 9.3, 1.1, 1.0, 1.4, C.black);
     box(1.5, 2.15, 9.3, 1.1, 1.0, 1.4, C.black);
   } else {
-    // 1. Sculpted multi-stage submarine pressure hull + side ballast saddle tanks
-    box(0, 0.0, 0.0, 4.8, 3.3, 21.0, C.subHull);
-    box(0, -0.35, -0.4, 5.5, 1.6, 17.0, C.hullDark); // sleek lateral ballast bulges
-    box(0, 0.1, -12.6, 3.8, 2.8, 4.6, C.subHull);
-    box(0, 0.15, -15.6, 2.5, 2.0, 2.6, C.hullDark);
-    box(0, 0.15, -17.3, 1.4, 1.3, 1.4, C.black);
-    // Twin bow torpedo-tube shutter doors
-    box(-0.75, 0.15, -17.95, 0.48, 0.48, 0.25, ta);
-    box(0.75, 0.15, -17.95, 0.48, 0.48, 0.25, ta);
-    box(0, -0.05, 12.6, 3.6, 2.6, 4.6, C.subHull);
-    box(0, -0.05, 15.6, 2.2, 1.7, 2.4, C.hullDark);
-    box(0, -0.05, 17.0, 1.2, 1.1, 1.2, C.black);
+    // 1. Round voxel pressure hull (stepped circular sections, tapered nose and tail)
+    subHull(b);
 
     // 2. Crisp casing deck + flood vents + bow & cruciform stern dive planes
-    box(0, 1.78, -0.4, 2.8, 0.34, 22.6, C.subDeck);
-    box(0, 1.98, -0.4, 1.2, 0.14, 20.0, C.white);
+    box(0, 2.38, -0.4, 0.5, 0.14, 18.0, C.white);
     box(0, 0.35, -11.4, 6.8, 0.28, 1.45, C.hullDark); // bow hydroplanes
     box(0, -0.05, 16.0, 6.8, 0.3, 1.5, C.hullDark);   // stern horizontal fins
     box(0, 0.35, 16.0, 0.34, 4.4, 1.5, C.hullDark);   // stern vertical rudder
@@ -470,11 +566,12 @@ export class Ship {
       orbitAngle: Math.random() * Math.PI * 2,
       stuckTimer: 0,
       reverseTimer: 0,
-      aimJitter: new THREE.Vector3()
+      aimJitter: new THREE.Vector3(),
+      aaJitter: new THREE.Vector3()
     };
 
     const tm = TEAM_META[team];
-    this.visual = { debrisColors: [tm.primary, C.hull, C.super, C.black] };
+    this.visual = { debrisColors: [tm.primary, C.hull, C.white, C.black] };
     this._build(scene);
   }
 
@@ -486,7 +583,7 @@ export class Ship {
     this.root = new THREE.Group();
     this.root.visible = false;
     const hullGeo = cachedGeo(`${this.type}-${this.team}`, () =>
-      mergeColoredBoxes(shipBoxes(this.type, this.team), { jitter: 0.03 })
+      mergeColoredBoxes(shipBoxes(this.type, this.team))
     );
     const hull = new THREE.Mesh(hullGeo, _shipMat);
     hull.castShadow = true;
@@ -639,8 +736,14 @@ export class Ship {
     return this.revealTimer <= 0;
   }
 
+  // Submerged camouflage: a dived submarine cannot be seen or damaged by anything, unless an
+  // enemy Enjambre has it on radar/sonar (revealReason 'radar'). Surfacing ends the cover.
+  isCloaked() {
+    return this.type === 'sub' && this.alive && this.submerged && !(this.revealTimer > 0 && this.revealReason === 'radar');
+  }
+
   forceSurface(duration = 8.5) {
-    if (this.type !== 'sub' || !this.alive) return;
+    if (this.type !== 'sub' || !this.alive || this.isCloaked()) return;
     this.wantDive = false;
     this.revealTimer = Math.max(this.revealTimer, duration);
     this.revealReason = 'sonar';
@@ -670,6 +773,7 @@ export class Ship {
 
   takeDamage(amount, attacker, now, respawnDelay = 0, ignoreArmor = false) {
     if (!this.alive) return false;
+    if (this.isCloaked()) return false; // dived and not spotted by an Enjambre: untouchable
     let dmg = amount;
     // Armor: light aircraft machine-gun rounds deal 40% to steel hulls (drones, cannons, bombs bypass)
     if (!ignoreArmor && amount < 9000 && attacker && !attacker.isShip && !attacker.isTurret && amount < 20) dmg *= 0.4;
@@ -894,6 +998,27 @@ export class NavalForces {
           if (b.hp < b.maxHp) b.hp = Math.min(b.maxHp, b.hp + 4 * dt);
         }
       }
+      // Mobile resupply for friendly aircraft: low passes over the destroyer repair the plane and
+      // re-arm one right-click charge every few seconds (gives pilots a reason to escort the fleet)
+      const sup = d.def.support;
+      for (const a of aircraft) {
+        if (!a.alive || a.team !== d.team || !a.def?.ordnance) continue;
+        if (a.landingState && a.landingState !== 'AIRBORNE') continue;
+        const dx = a.position.x - d.position.x;
+        const dz = a.position.z - d.position.z;
+        if (a.position.y > sup.maxAlt || dx * dx + dz * dz > sup.radius * sup.radius) continue;
+        a.heal?.(sup.heal * dt);
+        if (a.ordnance < a.def.ordnance.count) {
+          a._navalResupply = (a._navalResupply || 0) + dt;
+          if (a._navalResupply >= sup.ordnanceEvery) {
+            a._navalResupply = 0;
+            a.ordnance += 1;
+            ctx.onAirResupply?.(a, d);
+          }
+        } else {
+          a._navalResupply = 0;
+        }
+      }
     }
 
     for (const s of this.ships) {
@@ -956,21 +1081,24 @@ export class NavalForces {
     }
 
     // Submarine stealth & detection:
-    // Enemy submarines are invisible unless they attack, are detected by Enjambre radar/sonar, or by Destroyer sonar.
+    // Surfaced subs: revealed by attacking, Destroyer sonar or Enjambre radar/sonar.
+    // Submerged subs: ONLY an Enjambre (passive radar or sonar pulse) can reveal them.
     for (const sub of this.ships) {
       if (!sub.alive || sub.type !== 'sub') continue;
       sub.radarPingCooldown = Math.max(0, sub.radarPingCooldown - dt);
       // Diving after an attack lets the submarine vanish faster (radar/sonar lock still holds its full duration)
-      const decayMult = sub.submerged && sub.revealReason === 'attack' ? 1.85 : 1.0;
+      const decayMult = sub.submerged && sub.revealReason === 'attack' ? 1.3 : 1.0; // ~5-6s seen after diving
       sub.revealTimer = Math.max(0, sub.revealTimer - dt * decayMult);
       if (sub.revealTimer <= 0) sub.revealReason = '';
 
-      // 1. Destroyer close-range hydrophone / sonar (190m)
+      // 1. Destroyer hydrophone / sonar (250m) — only hears subs on the surface
+      const sonarR = SHIP_TYPES.destroyer.sonarRange;
       for (const d of this.ships) {
+        if (sub.submerged) break;
         if (!d.alive || d.type !== 'destroyer' || d.team === sub.team) continue;
-        if (d.position.distanceToSquared(sub.position) < 190 * 190) {
+        if (d.position.distanceToSquared(sub.position) < sonarR * sonarR) {
           sub.revealTimer = Math.max(sub.revealTimer, 2.0);
-          sub.revealReason = 'sonar';
+          if (sub.revealReason !== 'radar') sub.revealReason = 'sonar';
         }
       }
 
@@ -982,12 +1110,20 @@ export class NavalForces {
         if (dx * dx + dz * dz < 280 * 280) {
           const freshlyDetected = sub.revealTimer <= 0.5 && sub.radarPingCooldown <= 0;
           sub.revealTimer = Math.max(sub.revealTimer, 8.0);
-          if (sub.revealReason !== 'sonar') sub.revealReason = 'radar';
+          sub.revealReason = 'radar'; // Enjambre detection works even below the surface
           if (freshlyDetected) {
             sub.radarPingCooldown = 9.0;
             ctx.onSubDetected?.(a, sub, 8);
           }
         }
+      }
+
+      // Once dived, surface-only detections are lost (destroyer sonar, charges). Firing is
+      // different: the launch flash keeps the sub on enemy radar/markers for a while even
+      // below the surface, then it fades back into anonymity. (Only an Enjambre makes it damageable.)
+      if (sub.submerged && sub.revealReason !== 'radar' && sub.revealReason !== 'attack') {
+        sub.revealTimer = 0;
+        sub.revealReason = '';
       }
 
       // Invisible to the enemy unless actively revealed
@@ -1158,7 +1294,7 @@ export class NavalForces {
     const c = s.controls;
     ai.retarget -= dt;
     if (ai.retarget <= 0) {
-      ai.retarget = 1.6 + Math.random() * 0.8;
+      ai.retarget = 2.6 + Math.random() * 1.6; // fewer course changes: steadier, more human captains
       this._aiChooseWaypoint(s, world);
     }
 
@@ -1177,8 +1313,12 @@ export class NavalForces {
       return;
     }
 
-    const dx = ai.waypoint.x - s.position.x;
-    const dz = ai.waypoint.z - s.position.z;
+    // Personal wander around the waypoint so ships never sail on rails
+    if (ai.wanderSeed === undefined) ai.wanderSeed = Math.random() * 100;
+    const wt = this.time;
+    const wr = s.type === 'destroyer' ? 40 : 26;
+    const dx = ai.waypoint.x + Math.sin(wt * 0.17 + ai.wanderSeed) * wr - s.position.x;
+    const dz = ai.waypoint.z + Math.cos(wt * 0.13 + ai.wanderSeed * 1.7) * wr - s.position.z;
     const dist = Math.hypot(dx, dz);
     const desiredYaw = Math.atan2(-dx, -dz);
     let yawErr = wrapAngle(desiredYaw - s.yaw);
@@ -1199,9 +1339,19 @@ export class NavalForces {
       else yawErr = ai.orbitSign;
     }
 
-    c.rudder = clamp(yawErr * 2.2, -1, 1);
-    c.throttle = Math.abs(yawErr) > 1.3 ? 0.45 : dist < 30 ? 0.35 : 1;
-    if (!aheadClear) c.throttle = Math.min(c.throttle, 0.5);
+    let wantRudder = clamp(yawErr * 1.6, -1, 1);
+    if (Math.abs(yawErr) < 0.06) wantRudder = 0; // small errors: hold course instead of twitching the wheel
+    let wantThrottle = Math.abs(yawErr) > 1.3 ? 0.5 : dist < 40 ? 0.45 : 0.9;
+    if (!aheadClear) wantThrottle = Math.min(wantThrottle, 0.5);
+    // Human hands on the wheel and the throttle: eased inputs, faster only to avoid land
+    if (ai.smRudder === undefined) {
+      ai.smRudder = 0;
+      ai.smThrottle = 0.6;
+    }
+    ai.smRudder += (wantRudder - ai.smRudder) * (1 - Math.exp(-(aheadClear ? 2.2 : 6) * dt));
+    ai.smThrottle += (wantThrottle - ai.smThrottle) * (1 - Math.exp(-1.1 * dt));
+    c.rudder = ai.smRudder;
+    c.throttle = ai.smThrottle;
   }
 
   _aiChooseWaypoint(s, world) {
@@ -1312,7 +1462,32 @@ export class NavalForces {
       let target = ai.shipTarget && ai.shipTarget.alive && !ai.shipTarget.submerged ? ai.shipTarget : null;
       if (target && s.position.distanceTo(target.position) > spec.range * 0.95) target = null;
       if (!target) target = this._nearestEnemyShip(s, spec.range * 0.95, true);
-      const air = false;
+      let air = false;
+      // No ships in range: shell the enemy base AA (knocking it out pushes the capture)
+      if (!target && world.bases) {
+        for (const b of world.bases) {
+          if (!b.turretAlive || b.owner === 0 || b.owner === s.team || !b.turretWorldPos) continue;
+          if (s.position.distanceTo(b.turretWorldPos) < spec.range * 0.85) {
+            aim = _lead.copy(b.turretWorldPos);
+            wantFire = true;
+            break;
+          }
+        }
+      }
+      // Boats defend themselves: the deck gun's HE shells burst near low-flying planes
+      if (!target && !wantFire && s.type === 'boat') {
+        const plane = this._nearestEnemyPlane(s, aircraft, 300);
+        if (plane && plane.position.y < 150) {
+          target = plane;
+          air = true;
+        }
+      }
+      // Reaction time: a new target takes a moment to range before the first shot
+      if (target !== ai.gunTarget) {
+        ai.gunTarget = target;
+        ai.acquireTimer = target ? 0.7 + Math.random() * 0.9 : 0;
+      }
+      ai.acquireTimer = Math.max(0, (ai.acquireTimer || 0) - dt);
       if (target) {
         const dist = s.position.distanceTo(target.position);
         const tHit = dist / spec.speed;
@@ -1320,11 +1495,11 @@ export class NavalForces {
         if (!air) aim.y = target.position.y + 1.8;
         // Imperfect gunnery: error shrinks with proximity
         if (Math.random() < dt * 1.5) {
-          const err = dist * (air ? 0.03 : 0.022);
+          const err = dist * (air ? 0.045 : 0.022);
           ai.aimJitter.set((Math.random() - 0.5) * err, (Math.random() - 0.5) * err * 0.25, (Math.random() - 0.5) * err);
         }
         aim.add(ai.aimJitter);
-        wantFire = true;
+        wantFire = ai.acquireTimer <= 0;
       }
     } else {
       wantFire = s.controls.firePrimary;
@@ -1524,6 +1699,13 @@ export class NavalForces {
         const dist = s.position.distanceTo(tgt.position);
         if (dist < spec.range) {
           aim = _lead.copy(tgt.position).addScaledVector(tgt.velocity, (dist / spec.speed) * 0.9);
+          // Imperfect AI flak: error grows with range and target speed, so planes that keep
+          // moving survive a pass instead of melting (AI AA was near-perfect before)
+          if (Math.random() < dt * 2.5) {
+            const err = dist * 0.03 + (tgt.velocity ? tgt.velocity.length() * 0.06 : 0);
+            ai.aaJitter.set((Math.random() - 0.5) * err, (Math.random() - 0.5) * err, (Math.random() - 0.5) * err);
+          }
+          aim.add(ai.aaJitter);
           wantFire = ai.burstOn;
         }
       }
@@ -1575,7 +1757,7 @@ export class NavalForces {
     let drop = false;
     if (s.isDrivenByAI()) {
       for (const o of this.ships) {
-        if (!o.alive || o.type !== 'sub' || o.team === s.team || o.revealTimer <= 0) continue;
+        if (!o.alive || o.type !== 'sub' || o.team === s.team || o.revealTimer <= 0 || o.isCloaked()) continue;
         const sternX = s.position.x - s.forward.x * 20;
         const sternZ = s.position.z - s.forward.z * 20;
         if ((o.position.x - sternX) ** 2 + (o.position.z - sternZ) ** 2 < 62 * 62) drop = true;
@@ -1749,7 +1931,7 @@ export class NavalForces {
       if (sound && listenerPos) sound.playExplosion(_v1.distanceTo(listenerPos) + 120);
       const spec = SHIP_TYPES.destroyer.depth;
       for (const s of this.ships) {
-        if (!s.alive || s.type !== 'sub' || s.team === c.team) continue;
+        if (!s.alive || s.type !== 'sub' || s.team === c.team || s.isCloaked()) continue;
         const d = Math.hypot(s.position.x - c.pos.x, s.position.z - c.pos.z);
         if (d < spec.radius) {
           const dmg = Math.round(spec.damage * Math.max(0.25, 1 - d / spec.radius));

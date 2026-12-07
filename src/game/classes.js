@@ -115,13 +115,16 @@ export const AIRCRAFT_CLASSES = {
     rollRate: 2.75,
     captureWeight: 1.8,
     hitRadius: 4.8,
+    // Q / E barrel roll cooldown (others 2.6s): the Enjambre is the agile dodger
+    evadeCooldown: 1.3,
     primary: {
       name: 'Cañón Designador',
       fireRate: 7.0,
       damage: 12.5,
-      speed: 560,
+      // Same ballistics as the Caza (speed & spread) so every plane aims the same way
+      speed: 480,
       range: 540,
-      spread: 0.004,
+      spread: 0.008,
       designatesTarget: true,
       muzzles: [[-1.35, -0.1, -2.3], [1.35, -0.1, -2.3]],
       boltSize: [0.75, 0.75, 6.2]
@@ -189,10 +192,10 @@ export const AIRCRAFT_CLASSES = {
     stats: {
       speed: 58,
       agility: 60,
-      armor: 100,
+      armor: 85,
       capture: 82
     },
-    maxHp: 120,
+    maxHp: 100, // was 120: too tanky
     minSpeed: 40,
     cruiseSpeed: 64,
     maxSpeed: 85,
@@ -208,11 +211,14 @@ export const AIRCRAFT_CLASSES = {
       name: 'Cañón 37mm HE',
       fireRate: 2.8,
       damage: 16,
-      speed: 360,
+      // Same ballistics as the Caza (were 360 m/s, spread 0.015) so the shells connect...
+      speed: 480,
       range: 540,
-      spread: 0.015,
+      spread: 0.008,
       splashRadius: 7,
       noProxDetonate: true,
+      // ...paid for with less damage to aircraft only (16 -> ~11); ships & turrets unchanged
+      airDamageMult: 0.7,
       shipDamageMult: 2.0,
       turretDamageMult: 2.0,
       muzzles: [[-0.75, -0.45, -2.9], [0.75, -0.45, -2.9]],

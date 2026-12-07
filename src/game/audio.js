@@ -10,6 +10,38 @@
  *  - Authentic inharmonic bell/brass spectral partials (1 : 1.48 : 2.17 : 2.76)
  *    paired with a tight dry striker clack and low chest punch for the BFV kill sound.
  */
+// Per-weapon gun voices (see playShot)
+const SHOT_PROFILES = {
+  caza: {
+    crackHz: 2400, crackVol: 0.13, crackDur: 0.018,
+    bodyHz: 1500, bodyVol: 0.26, bodyDur: 0.055,
+    punchHz: 150, punchVol: 0.2, punchDur: 0.05,
+    clickHz: 3400, clickVol: 0.045, clickDelay: 0.024,
+    rev: 0.14
+  },
+  enjambre: {
+    crackHz: 2000, crackVol: 0.13, crackDur: 0.022,
+    bodyHz: 1150, bodyVol: 0.29, bodyDur: 0.07,
+    punchHz: 125, punchVol: 0.24, punchDur: 0.065,
+    clickHz: 3000, clickVol: 0.05, clickDelay: 0.03,
+    rev: 0.17
+  },
+  artillado: {
+    crackHz: 1100, crackVol: 0.2, crackDur: 0.04,
+    bodyHz: 650, bodyVol: 0.42, bodyDur: 0.2,
+    punchHz: 92, punchVol: 0.44, punchDur: 0.18,
+    clickHz: 1700, clickVol: 0.08, clickDelay: 0.07,
+    rev: 0.32
+  },
+  aa: {
+    crackHz: 1800, crackVol: 0.12, crackDur: 0.025,
+    bodyHz: 900, bodyVol: 0.26, bodyDur: 0.09,
+    punchHz: 110, punchVol: 0.26, punchDur: 0.08,
+    clickHz: 2500, clickVol: 0.05, clickDelay: 0.04,
+    rev: 0.22
+  }
+};
+
 export class SoundEngine {
   constructor() {
     this.ctx = null;
@@ -315,131 +347,97 @@ export class SoundEngine {
     );
   }
 
+  // ------------------------------------------------------------------------------------------
+  // Battlefield 1 style weapon & feedback sounds
+  //
+  // BF1's air combat sound is built from noise, not tones: every machine-gun round is a dry
+  // muzzle crack + a short "tat" of mid-range body + a low punch + the mechanical clack of the
+  // action, with a touch of open-air slap. Pitch-swept oscillators (the old "pew") are gone.
+  // ------------------------------------------------------------------------------------------
+
+  _noiseBurst(at, { type = 'bandpass', freq = 1000, freqEnd = 0, q = 1, vol = 0.2, dur = 0.05, attack = 0.001, bus, rev = 0 }) {
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const f = this.ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.setValueAtTime(freq, at);
+    if (freqEnd) f.frequency.exponentialRampToValueAtTime(freqEnd, at + dur);
+    f.Q.value = q;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0008, at);
+    g.gain.linearRampToValueAtTime(vol, at + attack);
+    g.gain.exponentialRampToValueAtTime(0.0006, at + dur);
+    src.connect(f);
+    f.connect(g);
+    g.connect(bus || this.combatBus);
+    if (rev > 0) {
+      const r = this.ctx.createGain();
+      r.gain.value = rev;
+      g.connect(r);
+      r.connect(this.reverbSend);
+    }
+    src.start(at, Math.random() * 0.9, dur + 0.03);
+    return g;
+  }
+
+  _thump(at, { from = 140, to = 55, vol = 0.3, dur = 0.08, bus, type = 'sine' }) {
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(from, at);
+    o.frequency.exponentialRampToValueAtTime(to, at + dur);
+    g.gain.setValueAtTime(vol, at);
+    g.gain.exponentialRampToValueAtTime(0.0006, at + dur);
+    o.connect(g);
+    g.connect(bus || this.combatBus);
+    o.start(at);
+    o.stop(at + dur + 0.02);
+  }
+
   /**
-   * Dry, punchy Battlefield-style aircraft cannons with mechanical breech & muzzle snap
+   * BF1-style aircraft guns. Profiles:
+   *  caza      -> twin synchronized MG (Vickers-like): dry, fast, rhythmic "tat-tat-tat"
+   *  enjambre  -> heavier designator gun, a little lower and slower
+   *  artillado -> 37mm cannon: deep "THUMP-boom" with a breech clank and air slap
+   *  aa        -> ship flak pom-pom
    */
   playShot(classId) {
     if (!this.initialized || this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
+    const P = SHOT_PROFILES[classId] || SHOT_PROFILES.caza;
+    const j = 1 + (Math.random() - 0.5) * 0.1; // per-round variation so bursts never sound looped
 
-    let bodyStart = 185;
-    let bodyEnd = 46;
-    let bodyDur = 0.068;
-    let bodyVol = 0.17;
-    let crackFreq = 1850;
-    let crackDur = 0.036;
-    let crackVol = 0.14;
-    let reverbAmt = 0.12;
-
-    if (classId === 'artillado') {
-      // Heavy 37mm autocannon CHUG-BOOM
-      bodyStart = 128;
-      bodyEnd = 30;
-      bodyDur = 0.15;
-      bodyVol = 0.32;
-      crackFreq = 920;
-      crackDur = 0.075;
-      crackVol = 0.24;
-      reverbAmt = 0.28;
-    } else if (classId === 'tormenta') {
-      // Booming aerial flak shotgun BLAST
-      bodyStart = 148;
-      bodyEnd = 32;
-      bodyDur = 0.16;
-      bodyVol = 0.34;
-      crackFreq = 1150;
-      crackDur = 0.1;
-      crackVol = 0.28;
-      reverbAmt = 0.3;
-    } else if (classId === 'espectro') {
-      // High-voltage Railgun crack + laser zap
-      bodyStart = 680;
-      bodyEnd = 85;
-      bodyDur = 0.2;
-      bodyVol = 0.3;
-      crackFreq = 2900;
-      crackDur = 0.09;
-      crackVol = 0.24;
-      reverbAmt = 0.28;
-    } else if (classId === 'vulcano') {
-      // Tight, rapid rotary minigun BRRRT
-      bodyStart = 215;
-      bodyEnd = 56;
-      bodyDur = 0.045;
-      bodyVol = 0.15;
-      crackFreq = 2100;
-      crackDur = 0.028;
-      crackVol = 0.13;
-      reverbAmt = 0.08;
-    } else if (classId === 'enjambre') {
-      // Crisp sci-fi target designator pulse
-      bodyStart = 320;
-      bodyEnd = 110;
-      bodyDur = 0.055;
-      bodyVol = 0.15;
-      crackFreq = 2500;
-      crackDur = 0.032;
-      crackVol = 0.11;
-      reverbAmt = 0.12;
-    }
-
-    // 1. Tight low chamber kick
-    const osc = this.ctx.createOscillator();
-    const oGain = this.ctx.createGain();
-    osc.type = classId === 'artillado' ? 'sawtooth' : 'triangle';
-    osc.frequency.setValueAtTime(bodyStart + (Math.random() - 0.5) * 14, now);
-    osc.frequency.exponentialRampToValueAtTime(bodyEnd, now + bodyDur);
-
-    const oFilter = this.ctx.createBiquadFilter();
-    oFilter.type = 'lowpass';
-    oFilter.frequency.value = classId === 'artillado' ? 460 : 680;
-
-    oGain.gain.setValueAtTime(bodyVol, now);
-    oGain.gain.exponentialRampToValueAtTime(0.0005, now + bodyDur);
-    osc.connect(oFilter);
-    oFilter.connect(oGain);
-    oGain.connect(this.combatBus);
-    osc.start(now);
-    osc.stop(now + bodyDur + 0.01);
-
-    // 2. Crisp mechanical crack + touch of sky reverb
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
-    const nFilter = this.ctx.createBiquadFilter();
-    nFilter.type = 'bandpass';
-    nFilter.frequency.setValueAtTime(crackFreq + (Math.random() - 0.5) * 260, now);
-    nFilter.Q.value = 1.15;
-
-    const nGain = this.ctx.createGain();
-    nGain.gain.setValueAtTime(crackVol, now);
-    nGain.gain.exponentialRampToValueAtTime(0.0005, now + crackDur);
-
-    noise.connect(nFilter);
-    nFilter.connect(nGain);
-    nGain.connect(this.combatBus);
-
-    const revG = this.ctx.createGain();
-    revG.gain.value = reverbAmt;
-    nGain.connect(revG);
-    revG.connect(this.reverbSend);
-
-    noise.start(now, Math.random() * 0.5, crackDur + 0.02);
+    // 1. Muzzle crack (very short, bright)
+    this._noiseBurst(now, { type: 'highpass', freq: P.crackHz * j, q: 0.7, vol: P.crackVol, dur: P.crackDur, rev: P.rev * 0.6 });
+    // 2. Body: the "tat" — mid-range noise falling in pitch
+    this._noiseBurst(now, {
+      type: 'lowpass',
+      freq: P.bodyHz * j,
+      freqEnd: P.bodyHz * 0.35,
+      q: 0.9,
+      vol: P.bodyVol,
+      dur: P.bodyDur,
+      attack: 0.002,
+      rev: P.rev
+    });
+    // 3. Low punch
+    this._thump(now, { from: P.punchHz * j, to: P.punchHz * 0.42, vol: P.punchVol, dur: P.punchDur });
+    // 4. Mechanical action / breech clack right after the round
+    this._noiseBurst(now + P.clickDelay, { type: 'bandpass', freq: P.clickHz * j, q: 6, vol: P.clickVol, dur: 0.018 });
   }
 
   /**
-   * Authentic Battlefield 1 / V hitmarker & elimination audio on the clean FEEDBACK bus!
+   * BF1-style hit & kill confirmation on the clean FEEDBACK bus.
    *
-   * - Regular hit: ultra-crisp percussive "TCK" rivet/armor snap (dry transient + subtle metallic tick)
-   * - Elimination:
-   *     1) Micro-duck combat bus for 75ms so the elimination cuts cleanly through all gunfire
-   *     2) Tight visceral "CLACK-THUMP" impact punch right on the kill frame
-   *     3) Iconic BF1/BFV metallic bell/brass "KA-CHING / DING" built from real inharmonic
-   *        metallic partials (1 : 1.48 : 2.17 : 2.76) with a sharp 2ms striker transient + stereo shimmer!
-   *     4) Distant vehicle-break bass pop + crisp debris sparkle right behind it
+   * - Hit: original crisp "tck" hitmarker
+   * - Kill: the BF1 "thunk": weighty low drum-like impact + crunchy mid "thock" + a dark, short
+   *   metallic clank tail (no bright bell), with the guns ducked for a moment so it lands clearly.
+   *   Multi-kills step up slightly in pitch and add a second clank.
    */
   playHit(isKill = false, streak = 1) {
     if (!this.initialized || this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
+    const fb = this.feedbackBus;
 
     if (!isKill) {
       if (now - this.lastHitAt < 0.36) {
@@ -492,115 +490,49 @@ export class SoundEngine {
       return;
     }
 
-    // =========================================================================
-    // SIGNATURE BATTLEFIELD 1 / V ELIMINATION SOUND ("CHAK-DING + VEHICLE POP")
-    // =========================================================================
-
-    // Brief HDR-style micro-duck of engine & guns so the kill hit pops with 100% clarity
+    // Duck guns/engine so the kill lands
     this.combatDuck.gain.cancelScheduledValues(now);
-    this.combatDuck.gain.setValueAtTime(0.42, now);
-    this.combatDuck.gain.exponentialRampToValueAtTime(1.0, now + 0.24);
+    this.combatDuck.gain.setValueAtTime(0.4, now);
+    this.combatDuck.gain.exponentialRampToValueAtTime(1.0, now + 0.3);
 
-    // Subtle upward pitch step on rapid multi-kills (2x, 3x, 4x)
-    const streakPitch = Math.pow(1.045, Math.min(4, Math.max(0, streak - 1)));
+    const sp = Math.pow(1.05, Math.min(4, Math.max(0, streak - 1)));
 
-    // LAYER 1: Tight visceral chest thump (0ms)
-    const punch = this.ctx.createOscillator();
-    const punchG = this.ctx.createGain();
-    punch.type = 'sine';
-    punch.frequency.setValueAtTime(165, now);
-    punch.frequency.exponentialRampToValueAtTime(42, now + 0.14);
-    punchG.gain.setValueAtTime(0.65, now);
-    punchG.gain.exponentialRampToValueAtTime(0.0008, now + 0.16);
-    punch.connect(punchG);
-    punchG.connect(this.feedbackBus);
-    punch.start(now);
-    punch.stop(now + 0.17);
+    // 1. Weighty drum-like impact
+    this._thump(now, { from: 118 * sp, to: 46, vol: 0.75, dur: 0.2, bus: fb });
+    // 2. Crunchy mid "thock"
+    this._noiseBurst(now, { type: 'lowpass', freq: 1500, freqEnd: 280, q: 1.4, vol: 0.55, dur: 0.12, attack: 0.001, bus: fb, rev: 0.25 });
+    // 3. Dry striker click on top
+    this._noiseBurst(now, { type: 'bandpass', freq: 3000, q: 2.2, vol: 0.42, dur: 0.022, bus: fb });
 
-    // LAYER 2: Razor-sharp mechanical "CHAK" striker impact (0ms–32ms)
-    const chak = this.ctx.createBufferSource();
-    chak.buffer = this.noiseBuffer;
-    const chakHp = this.ctx.createBiquadFilter();
-    chakHp.type = 'bandpass';
-    chakHp.frequency.setValueAtTime(3400, now);
-    chakHp.frequency.exponentialRampToValueAtTime(1400, now + 0.045);
-    chakHp.Q.value = 1.4;
-    const chakG = this.ctx.createGain();
-    chakG.gain.setValueAtTime(0.58, now);
-    chakG.gain.exponentialRampToValueAtTime(0.0008, now + 0.048);
-    chak.connect(chakHp);
-    chakHp.connect(chakG);
-    chakG.connect(this.feedbackBus);
-    chak.start(now, Math.random() * 0.3, 0.06);
+    // 4. Dark short metallic clank (inharmonic, low) — the BF1 "armour" character
+    const clank = (at, f0, vol) => {
+      for (const [mul, dur, v] of [
+        [1, 0.32, 1],
+        [2.31, 0.18, 0.55],
+        [3.94, 0.09, 0.32]
+      ]) {
+        const o = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(f0 * mul, at);
+        g.gain.setValueAtTime(0.0008, at);
+        g.gain.linearRampToValueAtTime(vol * v, at + 0.003);
+        g.gain.exponentialRampToValueAtTime(0.0005, at + dur);
+        o.connect(g);
+        g.connect(fb);
+        const r = this.ctx.createGain();
+        r.gain.value = 0.4;
+        g.connect(r);
+        r.connect(this.reverbSend);
+        o.start(at);
+        o.stop(at + dur + 0.02);
+      }
+    };
+    clank(now + 0.012, 660 * sp, 0.16);
+    if (streak >= 2) clank(now + 0.11, 660 * sp * 1.12, 0.12);
 
-    // Crisp mechanical metallic click right before the ring (classic cash-register / bolt striker!)
-    const bolt = this.ctx.createOscillator();
-    const boltG = this.ctx.createGain();
-    bolt.type = 'triangle';
-    bolt.frequency.setValueAtTime(1920 * streakPitch, now);
-    bolt.frequency.exponentialRampToValueAtTime(680, now + 0.022);
-    boltG.gain.setValueAtTime(0.38, now);
-    boltG.gain.exponentialRampToValueAtTime(0.0008, now + 0.025);
-    bolt.connect(boltG);
-    boltG.connect(this.feedbackBus);
-    bolt.start(now);
-    bolt.stop(now + 0.028);
-
-    // LAYER 3: Iconic BF1/BFV crystalline metallic "DING" (real inharmonic bell/brass partials!)
-    // Triggered 18ms after the "CHAK" so your ear hears the unmistakable "CHAK-TING!!" cadence!
-    const ringAt = now + 0.018;
-    const f0 = 2340 * streakPitch;
-    const partials = [
-      { freq: f0, dur: 0.44, vol: 0.34, rev: 0.45 }, // Crystalline brass core
-      { freq: f0 * 1.0045, dur: 0.42, vol: 0.16, rev: 0.45 }, // Subtle metallic chorus beat
-      { freq: f0 * 1.482, dur: 0.24, vol: 0.19, rev: 0.35 }, // Inharmonic bell mode 2
-      { freq: f0 * 2.165, dur: 0.14, vol: 0.14, rev: 0.25 }, // Bright metallic sheen mode 3
-      { freq: f0 * 2.76, dur: 0.075, vol: 0.11, rev: 0.15 } // Crisp initial steel ping
-    ];
-
-    for (const part of partials) {
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(part.freq, ringAt);
-
-      g.gain.setValueAtTime(0.0008, ringAt);
-      g.gain.linearRampToValueAtTime(part.vol, ringAt + 0.0025);
-      g.gain.exponentialRampToValueAtTime(0.0005, ringAt + part.dur);
-
-      osc.connect(g);
-      g.connect(this.feedbackBus);
-
-      const revSendG = this.ctx.createGain();
-      revSendG.gain.value = part.rev;
-      g.connect(revSendG);
-      revSendG.connect(this.reverbSend);
-
-      osc.start(ringAt);
-      osc.stop(ringAt + part.dur + 0.03);
-    }
-
-    // LAYER 4: Subtle "Aircraft Destroyed" crisp secondary burst (+48ms)
-    const shatterAt = now + 0.048;
-    const shatter = this.ctx.createBufferSource();
-    shatter.buffer = this.noiseBuffer;
-    const shFilter = this.ctx.createBiquadFilter();
-    shFilter.type = 'bandpass';
-    shFilter.frequency.setValueAtTime(1600, shatterAt);
-    shFilter.frequency.exponentialRampToValueAtTime(420, shatterAt + 0.18);
-    shFilter.Q.value = 0.85;
-    const shG = this.ctx.createGain();
-    shG.gain.setValueAtTime(0.26, shatterAt);
-    shG.gain.exponentialRampToValueAtTime(0.0008, shatterAt + 0.19);
-    shatter.connect(shFilter);
-    shFilter.connect(shG);
-    shG.connect(this.feedbackBus);
-
-    const shRev = this.ctx.createGain();
-    shRev.gain.value = 0.35;
-    shG.connect(shRev);
-    shRev.connect(this.reverbSend);
-    shatter.start(shatterAt, Math.random() * 0.3, 0.22);
+    // 5. Low debris tail
+    this._noiseBurst(now + 0.05, { type: 'lowpass', freq: 700, freqEnd: 160, q: 0.7, vol: 0.22, dur: 0.32, attack: 0.02, bus: fb, rev: 0.35 });
   }
 
   /**

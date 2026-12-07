@@ -37,6 +37,9 @@ export class HUD {
 
     this.elFlightPanel = document.getElementById('flight-panel');
     this.elRadarFrame = document.getElementById('radar-frame');
+    this.elGlassShip = document.getElementById('hud-glass-ship');
+    this._shipGlassDrawn = false;
+    this._shipGlassRect = '';
     this.elRadarLabel = document.getElementById('radar-label');
     this.elSpeed = document.getElementById('hud-speed');
     this.elAlt = document.getElementById('hud-alt');
@@ -188,6 +191,7 @@ export class HUD {
     this._drawAircraftMarkers(ctx, unitList, ship, lockedTarget, camera);
     this._drawReticleAndAim(ctx, ship, lockedTarget, leadAssistActive, mousePos, camera);
     this._drawRadar(ctx, world, unitList, ship, torpedoes);
+    this._drawCompass(ctx, world, ship);
     this._drawShipPanel(ctx, ship);
   }
 
@@ -295,67 +299,11 @@ export class HUD {
 
   _drawShipPanel(ctx, ship) {
     const isGunner = ship.type === 'destroyer' && ship.playerSeat === 'gunner';
-    const w = 276;
-    const h =
-      ship.type === 'sub'
-        ? 178
-        : isGunner
-          ? 112
-          : ship.type === 'destroyer'
-            ? 178
-            : ship.escortShielded
-              ? 156
-              : 136;
-    const x = this.width - w - 16;
-    const y = this.height - h - 16;
-    ctx.save();
-    ctx.fillStyle = 'rgba(13, 24, 36, 0.56)';
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
-    ctx.lineWidth = 1;
-    ctx.fillRect(x, y, w, h);
-    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-
-    const seat =
-      ship.type === 'destroyer'
-        ? isGunner
-          ? ' · ARTILLERO'
-          : ' · TANQUE'
-        : ship.type === 'boat'
-          ? ' · CAPTURA'
-          : ' · ANTIBUQUE';
-    ctx.font = '700 11px ui-monospace, Consolas, monospace';
-    ctx.textBaseline = 'top';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(`${ship.def.name.toUpperCase()}${seat}`, x + 12, y + 10);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = ship.boosting ? '#ffd43b' : 'rgba(255,255,255,0.75)';
-    ctx.fillText(`${Math.round(Math.abs(ship.speed) * 1.94)} NUDOS`, x + w - 12, y + 10);
-
-    let row = y + 32;
-    const bar = (label, pct, color, right) => {
-      ctx.textAlign = 'left';
-      ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
-      ctx.fillStyle = 'rgba(255,255,255,0.72)';
-      ctx.fillText(label, x + 12, row);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(right, x + w - 12, row);
-      ctx.fillStyle = 'rgba(255,255,255,0.14)';
-      ctx.fillRect(x + 12, row + 13, w - 24, 3);
-      ctx.fillStyle = color;
-      ctx.fillRect(x + 12, row + 13, (w - 24) * Math.max(0, Math.min(1, pct)), 3);
-      row += 24;
-    };
-    const badge = (text, color) => {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
-      ctx.fillRect(x + 12, row - 2, w - 24, 18);
-      ctx.fillStyle = color;
-      ctx.font = '700 9.2px ui-monospace, Consolas, monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(text, x + w * 0.5, row + 2);
-      row += 22;
-    };
+    // Circular gauges: the hull (first gauge) is the big ring, the rest are small rings in a column
+    const gauges = [];
+    const badges = [];
+    const bar = (label, pct, color, right) => gauges.push({ label, pct, color, right });
+    const badge = (text, color) => badges.push({ text, color });
 
     bar('CASCO', ship.hp / ship.maxHp, ship.hp < ship.maxHp * 0.35 ? '#ff5c5c' : '#ffffff', `${Math.ceil(ship.hp)} / ${ship.maxHp}`);
     const thr = ship.controls.throttle;
@@ -385,10 +333,14 @@ export class HUD {
       const hidden = ship.revealTimer <= 0;
       const statusCol = hidden ? '#74c0fc' : ship.revealReason === 'attack' ? '#ffd43b' : '#ff6b6b';
       const statusTxt = hidden
-        ? 'OCULTO · INVISIBLE AL ENEMIGO'
+        ? ship.submerged
+          ? 'SUMERGIDO · INVISIBLE E INMUNE'
+          : 'OCULTO · INVISIBLE AL ENEMIGO'
         : ship.revealReason === 'attack'
           ? `VISIBLE AL ATACAR · ${ship.revealTimer.toFixed(1)}s`
-          : `DETECTADO POR SONAR · ${ship.revealTimer.toFixed(1)}s`;
+          : ship.revealReason === 'radar'
+            ? `DETECTADO POR ENJAMBRE · ${ship.revealTimer.toFixed(1)}s`
+            : `DETECTADO POR SONAR · ${ship.revealTimer.toFixed(1)}s`;
       badge(statusTxt, statusCol);
     } else if (isGunner) {
       const heat = ship.aaHeat || 0;
@@ -436,6 +388,143 @@ export class HUD {
       if (ship.escortShielded) {
         badge('ESCOLTADO POR DESTRUCTOR · -25% DAÑO', '#74c0fc');
       }
+    }
+    this._renderShipGauges(ctx, ship, isGunner, gauges, badges);
+  }
+
+  _renderShipGauges(ctx, ship, isGunner, gauges, badges) {
+    const w = 290;
+    const small = gauges.slice(1);
+    const rowH = 30;
+    const bodyH = Math.max(96, small.length * rowH);
+    const h = 32 + bodyH + badges.length * 22 + 10;
+    const x = this.width - w - 16;
+    const y = this.height - h - 16;
+    ctx.save();
+    // Frosted-glass backdrop (DOM element under the HUD canvas) hugging the panel
+    if (this.elGlassShip) {
+      const rect = `${x - 50}|${y - 50}|${w + 90}|${h + 90}`;
+      if (rect !== this._shipGlassRect) {
+        this._shipGlassRect = rect;
+        const st = this.elGlassShip.style;
+        st.left = `${x - 50}px`;
+        st.top = `${y - 50}px`;
+        st.width = `${w + 90}px`;
+        st.height = `${h + 90}px`;
+      }
+      this.elGlassShip.classList.remove('hidden');
+      this._shipGlassDrawn = true;
+    }
+    // Text and rings get a light shadow for contrast
+    ctx.shadowColor = 'rgba(5, 12, 20, 0.6)';
+    ctx.shadowBlur = 3;
+    ctx.shadowOffsetY = 1;
+
+    const seat =
+      ship.type === 'destroyer'
+        ? isGunner
+          ? ' · ARTILLERO'
+          : ' · TANQUE'
+        : ship.type === 'boat'
+          ? ' · CAPTURA'
+          : ' · ANTIBUQUE';
+    ctx.font = '700 11px ui-monospace, Consolas, monospace';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(`${ship.def.name.toUpperCase()}${seat}`, x + 12, y + 10);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = ship.boosting ? '#ffd43b' : 'rgba(255,255,255,0.75)';
+    ctx.fillText(`${Math.round(Math.abs(ship.speed) * 1.94)} NUDOS`, x + w - 12, y + 10);
+
+    const ring = (cx, cy, r, lw, pct, color) => {
+      // Instrument disc behind the arc
+      ctx.fillStyle = 'rgba(8, 16, 26, 0.5)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + lw * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = lw;
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = 'rgba(5,12,20,0.38)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      const p = Math.max(0, Math.min(1, pct || 0));
+      if (p > 0.001) {
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
+        ctx.stroke();
+      }
+    };
+    const fit = (text, maxW) => {
+      if (ctx.measureText(text).width <= maxW) return text;
+      let t = text;
+      while (t.length > 1 && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+      return t + '…';
+    };
+
+    const top = y + 32;
+    // Big ring: hull (priority)
+    const hull = gauges[0];
+    if (hull) {
+      const cx = x + 12 + 36;
+      const cy = top + bodyH * 0.5 - 8;
+      ring(cx, cy, 32, 6, hull.pct, hull.color);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 11px ui-monospace, Consolas, monospace';
+      ctx.fillText(hull.right, cx, cy);
+      ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
+      ctx.fillStyle = 'rgba(255,255,255,0.72)';
+      ctx.fillText(hull.label, cx, cy + 46);
+    }
+
+    // Small rings column
+    const colX = x + 12 + 84;
+    const textX = colX + 34;
+    const textW = x + w - 12 - textX;
+    small.forEach((g, i) => {
+      const cy = top + i * rowH + rowH * 0.5;
+      ring(colX + 13, cy, 11, 3.5, g.pct, g.color);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.font = '700 9px ui-monospace, Consolas, monospace';
+      ctx.fillStyle = 'rgba(255,255,255,0.72)';
+      ctx.fillText(fit(g.label, textW), textX, cy - 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(fit(g.right, textW), textX, cy + 10);
+    });
+
+    // Status badges
+    let row = top + bodyH + 6;
+    ctx.textBaseline = 'top';
+    ctx.shadowBlur = 7;
+    ctx.shadowColor = 'rgba(5, 12, 20, 1)';
+    for (const bd of badges) {
+      // Menu-style chip: translucent dark fill + 1px white border, white text, colored dot
+      ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'left';
+      const text = fit(bd.text, w - 40);
+      const tw = ctx.measureText(text).width;
+      const tx = x + w * 0.5 - (tw + 12) * 0.5;
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.shadowColor = 'transparent';
+      ctx.fillStyle = 'rgba(13, 24, 36, 0.6)';
+      ctx.fillRect(tx - 8, row - 3, tw + 28, 19);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(tx - 7.5, row - 2.5, tw + 27, 18);
+      ctx.restore();
+      ctx.fillStyle = bd.color;
+      ctx.beginPath();
+      ctx.arc(tx + 4, row + 7, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(text, tx + 12, row + 2);
+      row += 22;
     }
     ctx.restore();
   }
@@ -708,9 +797,7 @@ export class HUD {
         ? `RACHA ×${streak}`
         : '';
 
-    const el = document.createElement('div');
-    el.className = 'elim-row';
-    el.innerHTML = `
+    const html = `
       <span class="elim-pip"></span>
       <div class="elim-main">
         <span class="elim-tag">ELIMINADO</span>
@@ -720,12 +807,32 @@ export class HUD {
       </div>
       <span class="elim-pts">-${points} RIVAL</span>
     `;
-    this.elElimFeed.appendChild(el);
-    this.elimItems.push({ el, ttl: 2.9, fading: false });
+    // Rapid multi-kills update the last kill row (with the streak tag) instead of stacking more
+    // rows in front of the player's view
+    const last = this.elimItems[this.elimItems.length - 1];
+    if (last && last.kind === 'kill' && !last.fading && last.ttl > 1.0) {
+      last.el.innerHTML = html;
+      last.ttl = 2.6;
+      last.el.style.animation = 'none';
+      void last.el.offsetWidth;
+      last.el.style.animation = '';
+      return;
+    }
+    const el = document.createElement('div');
+    el.className = 'elim-row';
+    el.innerHTML = html;
+    this._pushElimRow({ el, ttl: 2.6, fading: false, kind: 'kill' });
+  }
 
-    while (this.elimItems.length > 3) {
-      const oldest = this.elimItems.shift();
-      oldest.el.remove();
+  // At most 2 rows; a new row first evicts the oldest non-kill message so kills stay readable
+  _pushElimRow(item) {
+    this.elElimFeed.appendChild(item.el);
+    this.elimItems.push(item);
+    while (this.elimItems.length > 2) {
+      let idx = this.elimItems.findIndex((it) => it.kind !== 'kill' && it !== item);
+      if (idx < 0) idx = 0;
+      const [old] = this.elimItems.splice(idx, 1);
+      old.el.remove();
     }
   }
 
@@ -741,16 +848,21 @@ export class HUD {
       </div>
       <span class="elim-pts">-${ticketShock} RIVAL</span>
     `;
-    this.elElimFeed.appendChild(el);
-    this.elimItems.push({ el, ttl: 2.8, fading: false });
-
-    while (this.elimItems.length > 3) {
-      const oldest = this.elimItems.shift();
-      oldest.el.remove();
-    }
+    this._pushElimRow({ el, ttl: 2.8, fading: false, kind: 'capture' });
   }
 
   pushBaseEventFeedback(title, detail, kind = 'base') {
+    // Same message again (capture pulses, repeated fly-bys...): refresh the row, don't add one
+    const dup = this.elimItems.find((it) => it.title === title && !it.fading);
+    if (dup) {
+      const meta = dup.el.querySelector('.elim-meta');
+      if (meta) meta.textContent = detail;
+      dup.ttl = 2.2;
+      return;
+    }
+    // Minor info never pushes a fresh kill confirmation off the screen
+    const freshKill = this.elimItems.some((it) => it.kind === 'kill' && it.ttl > 1.6);
+    if (freshKill && this.elimItems.length >= 2) return;
     const el = document.createElement('div');
     el.className = `elim-row kind-${kind}`;
     el.innerHTML = `
@@ -760,13 +872,7 @@ export class HUD {
         <span class="elim-meta">${detail}</span>
       </div>
     `;
-    this.elElimFeed.appendChild(el);
-    this.elimItems.push({ el, ttl: 2.6, fading: false });
-
-    while (this.elimItems.length > 3) {
-      const oldest = this.elimItems.shift();
-      oldest.el.remove();
-    }
+    this._pushElimRow({ el, ttl: 2.2, fading: false, kind: 'info', title });
   }
 
   triggerDamageIndicator(angleRad) {
@@ -795,8 +901,9 @@ export class HUD {
     const vCls = victim.team === TEAM.BLUE ? 'kf-blue' : 'kf-red';
     const aName = attacker ? `${attacker.callsign}` : 'TERRENO';
     const html = `<span class="${aCls}">${aName}</span><span class="kf-sep">→</span><span class="${vCls}">${victim.callsign}</span>`;
-    this.killfeedItems.unshift({ html, ttl: 6.5 });
-    if (this.killfeedItems.length > 5) this.killfeedItems.pop();
+    // Shorter and capped at 4 so the top-right corner stays clear in big 10v10 fights
+    this.killfeedItems.unshift({ html, ttl: 5 });
+    if (this.killfeedItems.length > 4) this.killfeedItems.pop();
     this._renderKillfeed();
   }
 
@@ -825,6 +932,9 @@ export class HUD {
   }
 
   update(dt, state) {
+    // Ship panel glass: hide it if the ship panel was not drawn last frame
+    if (!this._shipGlassDrawn && this.elGlassShip) this.elGlassShip.classList.add('hidden');
+    this._shipGlassDrawn = false;
     const {
       tickets,
       bleedingTeam = TEAM.NEUTRAL,
@@ -878,7 +988,7 @@ export class HUD {
       }
     }
 
-    // Update top Conquest ticket bar (300 -> 0)
+    // Update top Conquest ticket bar (START_TICKETS -> 0)
     const tB = Math.max(0, Math.ceil(tickets[TEAM.BLUE]));
     const tR = Math.max(0, Math.ceil(tickets[TEAM.RED]));
     this.elScoreBlue.textContent = tB;
@@ -955,6 +1065,7 @@ export class HUD {
     const thr = player.controls.throttle;
     const isBoosting = player.boosting || player.dashTimer > 0;
     this.elSpeedBar.style.width = `${speedPct}%`;
+    this.elSpeedBar.style.setProperty('--p', speedPct.toFixed(1)); // ring gauge fill
     this.elCruiseTick.style.left = `${cruisePct}%`;
     this.elMaxTick.style.left = `${maxPct}%`;
     this.elKeyW.classList.toggle('active-w', thr > 0.1);
@@ -988,8 +1099,10 @@ export class HUD {
     const hpPct = Math.max(0, (player.hp / player.maxHp) * 100);
     this.elHpText.textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
     this.elHpBar.style.width = `${hpPct}%`;
+    this.elHpBar.style.setProperty('--p', hpPct.toFixed(1));
     this.elHpBar.classList.toggle('low', hpPct < 35);
     this.elBoostBar.style.width = `${player.boostEnergy * 100}%`;
+    this.elBoostBar.style.setProperty('--p', (player.boostEnergy * 100).toFixed(1));
     if (this.elBoostHint) {
       if (player.boostEnergy <= 0.02) {
         this.elBoostHint.textContent = 'RECARGA PORTAAV.';
@@ -1006,6 +1119,7 @@ export class HUD {
       ? 100
       : (1 - player.secondaryCooldown / player.def.secondary.cooldown) * 100;
     this.elSecBar.style.width = `${secPct}%`;
+    this.elSecBar.style.setProperty('--p', Math.max(0, secPct).toFixed(1));
     if (player.empTimer > 0) {
       this.elSecState.textContent = 'BLOQUEADO · PEM';
       this.elSecState.style.color = '#66e3ff';
@@ -1181,6 +1295,7 @@ export class HUD {
     this._drawReticleAndAim(ctx, player, lockedTarget, leadAssistActive, mousePos, camera);
     this._drawOrdnance(ctx, player, mousePos, camera);
     this._drawRadar(ctx, world, aircraftList, player);
+    this._drawGyro(ctx, player);
   }
 
   // Artillado ground bomb-impact marker only (no bars or text hanging under the shooting cursor)
@@ -1650,22 +1765,29 @@ export class HUD {
   _drawReticleAndAim(ctx, player, lockedTarget, leadAssistActive, mousePos, camera) {
     // 1. Minimal hairline ballistic lead pip on locked enemy (no connecting line clutter)
     if (lockedTarget && lockedTarget.alive) {
-      const projSpeed =
-        player.isShip && player.type === 'destroyer' && player.playerSeat === 'gunner'
-          ? player.def.aa.speed
-          : player.def.primary.speed;
-      const dist = player.position.distanceTo(lockedTarget.position);
-      const tHit = dist / projSpeed;
-      const leadWorld = _tmpWorld
-        .copy(lockedTarget.position)
-        .addScaledVector(lockedTarget.velocity, tHit);
-      if (lockedTarget.isShip) leadWorld.y = Math.max(1.8, leadWorld.y + 1.8);
+      let leadWorld;
+      let inRange = true;
+      if (this.leadInfo?.valid) {
+        // Same intercept point the guns use (accounts for the target turning)
+        leadWorld = _tmpWorld.copy(this.leadInfo.point);
+        inRange = this.leadInfo.inRange;
+      } else {
+        const projSpeed =
+          player.isShip && player.type === 'destroyer' && player.playerSeat === 'gunner'
+            ? player.def.aa.speed
+            : player.def.primary.speed;
+        const dist = player.position.distanceTo(lockedTarget.position);
+        leadWorld = _tmpWorld.copy(lockedTarget.position).addScaledVector(lockedTarget.velocity, dist / projSpeed);
+        if (lockedTarget.isShip) leadWorld.y = Math.max(1.8, leadWorld.y + 1.8);
+      }
       const leadScreen = this._projectToScreen(leadWorld, camera);
 
       if (leadScreen.inFront) {
         const r = leadAssistActive ? 8.5 : 7.5;
         const col = leadAssistActive ? '#ff3b1f' : '#e03131';
         ctx.save();
+        // Too far for the guns: same pip, faded, so you know to close in before firing
+        if (!inRange) ctx.globalAlpha = 0.35;
         ctx.translate(leadScreen.x, leadScreen.y);
         ctx.strokeStyle = 'rgba(11, 20, 30, 0.82)';
         ctx.lineWidth = 3.0;
@@ -1928,6 +2050,189 @@ export class HUD {
     ctx.restore();
   }
 
+  // Minimal heading tape at the bottom centre (between minimap and panel): cardinal points,
+  // heading in degrees and the A-D bases at their bearing, tinted by owner. North = world -Z.
+  _drawCompass(ctx, world, unit) {
+    if (!unit || !unit.forward) return;
+    const W = Math.min(440, this.width * 0.3);
+    const half = W * 0.5;
+    const cx = this.width * 0.5;
+    const y = this.height - 30;
+    const span = 150; // degrees visible across the tape
+    const pxPerDeg = W / span;
+    const f = unit.forward;
+    const heading = ((Math.atan2(f.x, -f.z) * 180) / Math.PI + 360) % 360;
+    const rel = (deg) => ((deg - heading + 540) % 360) - 180;
+    const fade = (px) => Math.max(0, 1 - Math.pow(Math.abs(px) / half, 2.2));
+    const names = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SO', 270: 'O', 315: 'NO' };
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(5, 12, 20, 0.75)';
+    ctx.shadowBlur = 3;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // Ticks every 5°, taller every 15°, labels every 45°
+    for (let d = 0; d < 360; d += 5) {
+      const px = rel(d) * pxPerDeg;
+      if (Math.abs(px) > half) continue;
+      const a = fade(px);
+      const x = cx + px;
+      if (names[d] !== undefined) {
+        const cardinal = d % 90 === 0;
+        ctx.globalAlpha = a;
+        ctx.fillStyle = d === 0 ? '#ff8787' : '#ffffff';
+        ctx.font = cardinal ? '700 12px ui-monospace, Consolas, monospace' : '700 9.5px ui-monospace, Consolas, monospace';
+        ctx.fillText(names[d], x, y + 1);
+      } else {
+        const major = d % 15 === 0;
+        ctx.globalAlpha = a * (major ? 1 : 0.65);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(x - (major ? 0.75 : 0.5), y - (major ? 4.5 : 2.5), major ? 1.5 : 1, major ? 9 : 5);
+      }
+    }
+
+    // Bases A-D at their bearing (clamped to the tape edge when behind you)
+    if (world?.bases) {
+      for (const b of world.bases) {
+        const dx = b.position.x - unit.position.x;
+        const dz = b.position.z - unit.position.z;
+        const brg = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
+        let px = rel(brg) * pxPerDeg;
+        const off = Math.abs(px) > half - 8;
+        if (off) px = Math.sign(px) * (half - 8);
+        const x = cx + px;
+        const by = y - 17;
+        const col = b.owner === TEAM.BLUE ? '#4dabf7' : b.owner === TEAM.RED ? '#ff5c5c' : '#dfe7ef';
+        ctx.globalAlpha = off ? 0.55 : 1;
+        ctx.fillStyle = 'rgba(8, 16, 26, 0.55)';
+        ctx.fillRect(x - 7, by - 7, 14, 14);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(x - 6.5, by - 6.5, 13, 13);
+        ctx.fillStyle = col;
+        ctx.font = '700 9px ui-monospace, Consolas, monospace';
+        ctx.fillText(b.id, x, by + 0.5);
+      }
+    }
+
+    // Centre pointer + heading readout
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(cx, y - 8);
+    ctx.lineTo(cx - 4, y - 13);
+    ctx.lineTo(cx + 4, y - 13);
+    ctx.closePath();
+    ctx.fill();
+    ctx.font = '700 10px ui-monospace, Consolas, monospace';
+    ctx.fillText(String(Math.round(heading) % 360).padStart(3, '0'), cx, y + 15);
+    ctx.restore();
+  }
+
+  // Minimal attitude indicator (gyroscope) at the bottom centre for planes: horizon rotates with
+  // bank and shifts with pitch, 10° pitch ladder, bank scale on top, fixed aircraft symbol,
+  // heading readout below.
+  _drawGyro(ctx, plane) {
+    if (!plane) return;
+    const R = 36;
+    const cx = this.width * 0.5;
+    const cy = this.height - 22 - R;
+    const pxPerRad = 62; // 10° ≈ 11px
+    const bank = plane.bank || 0;
+    const pitch = plane.pitch || 0;
+    const ink = 'rgba(11, 20, 30, 0.85)';
+
+    ctx.save();
+    // Instrument face (clipped)
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.translate(cx, cy);
+    ctx.rotate(bank);
+    const off = pitch * pxPerRad;
+    ctx.fillStyle = 'rgba(77, 171, 247, 0.32)'; // sky
+    ctx.fillRect(-R * 2, -R * 3 + off, R * 4, R * 3);
+    ctx.fillStyle = 'rgba(13, 24, 36, 0.55)'; // ground / sea
+    ctx.fillRect(-R * 2, off, R * 4, R * 3);
+    // Horizon line
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-R * 2, off - 0.75, R * 4, 1.5);
+    // Pitch ladder every 10°
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    for (let d = -40; d <= 40; d += 10) {
+      if (d === 0) continue;
+      const yy = off - (d * Math.PI) / 180 * pxPerRad;
+      if (Math.abs(yy) > R) continue;
+      const wl = d % 20 === 0 ? 11 : 6;
+      ctx.fillRect(-wl, yy - 0.5, wl * 2, 1);
+    }
+    ctx.restore();
+
+    // Bezel
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Bank scale ticks (0, ±30, ±60) on top + moving bank pointer
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    ctx.lineWidth = 1.2;
+    for (const a of [-60, -30, 0, 30, 60]) {
+      const ang = -Math.PI / 2 + (a * Math.PI) / 180;
+      const r1 = R + 2;
+      const r2 = R + (a === 0 ? 8 : 5);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+      ctx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2);
+      ctx.stroke();
+    }
+    const pa = -Math.PI / 2 + bank;
+    ctx.fillStyle = '#ffd43b';
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(pa) * (R - 1), cy + Math.sin(pa) * (R - 1));
+    ctx.lineTo(cx + Math.cos(pa - 0.09) * (R - 8), cy + Math.sin(pa - 0.09) * (R - 8));
+    ctx.lineTo(cx + Math.cos(pa + 0.09) * (R - 8), cy + Math.sin(pa + 0.09) * (R - 8));
+    ctx.closePath();
+    ctx.fill();
+
+    // Fixed aircraft symbol
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 4;
+    const sym = () => {
+      ctx.beginPath();
+      ctx.moveTo(cx - 17, cy);
+      ctx.lineTo(cx - 6, cy);
+      ctx.lineTo(cx, cy + 5);
+      ctx.lineTo(cx + 6, cy);
+      ctx.lineTo(cx + 17, cy);
+      ctx.stroke();
+    };
+    sym();
+    ctx.strokeStyle = '#ffd43b';
+    ctx.lineWidth = 2;
+    sym();
+
+    // Heading readout
+    const f = plane.forward;
+    if (f) {
+      const heading = ((Math.atan2(f.x, -f.z) * 180) / Math.PI + 360) % 360;
+      ctx.shadowColor = 'rgba(5, 12, 20, 0.75)';
+      ctx.shadowBlur = 3;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 10px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(Math.round(heading) % 360).padStart(3, '0') + '°', cx, cy + R + 11);
+    }
+    ctx.restore();
+  }
+
   _drawRadar(ctx, world, aircraftList, player, torpedoes = null) {
     const size = 196;
     const rx = 16 + size * 0.5;
@@ -1944,15 +2249,9 @@ export class HUD {
     ctx.save();
     ctx.translate(rx, ry);
 
-    // Clean Wingline architectural radar frame
-    ctx.fillStyle = 'rgba(11, 22, 34, 0.62)';
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-    ctx.lineWidth = 1;
-    ctx.fillRect(-r, -r, size, size);
-    ctx.strokeRect(-r + 0.5, -r + 0.5, size - 1, size - 1);
-
-    // Subtle corner ticks matching Wingline UI
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    // Minimal frame: the frosted glass (DOM, under this canvas) is the background;
+    // only faint corner ticks remain
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(-r, -r + 7); ctx.lineTo(-r, -r); ctx.lineTo(-r + 7, -r);

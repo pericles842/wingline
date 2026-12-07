@@ -19,7 +19,7 @@
         <div class="team-score blue">
           <span class="team-label">AZUL</span>
           <span id="bleed-blue" class="bleed-flag hidden">▼</span>
-          <span id="score-blue" class="score-num">400</span>
+          <span id="score-blue" class="score-num">600</span>
           <div class="score-track"><div id="bar-blue" class="score-fill blue"></div></div>
         </div>
 
@@ -48,7 +48,7 @@
 
         <div class="team-score red">
           <div class="score-track"><div id="bar-red" class="score-fill red"></div></div>
-          <span id="score-red" class="score-num">400</span>
+          <span id="score-red" class="score-num">600</span>
           <span id="bleed-red" class="bleed-flag hidden">▼</span>
           <span class="team-label">ROJO</span>
         </div>
@@ -79,7 +79,7 @@
           </div>
           <div class="settings-row">
             <span>EFECTOS (G)</span>
-            <button id="btn-quality" type="button" class="settings-toggle">Alto</button>
+            <button id="btn-quality" type="button" class="settings-toggle">Rápido</button>
           </div>
           <div class="settings-row">
             <span>EJE Y (I)</span>
@@ -124,40 +124,45 @@
           </div>
         </div>
 
-        <div class="bar-group">
-          <div class="bar-label speed-label-row">
-            <span><kbd id="key-s" class="mini-key">S</kbd> VEL <kbd id="key-w" class="mini-key">W</kbd></span>
-            <span id="hud-throttle-state" class="key-hint">CRUCERO</span>
+        <!-- Circular gauges: hull (priority) big, the rest small -->
+        <div class="gauge-row">
+          <div class="bar-group gauge gauge-big">
+            <div class="bar-track">
+              <div id="hud-hp-bar" class="bar-fill hp"></div>
+              <span id="hud-hp-text" class="gauge-center">48 / 48</span>
+            </div>
+            <div class="bar-label"><span>CASCO</span></div>
           </div>
-          <div class="bar-track speed-track">
-            <div id="hud-speed-bar" class="bar-fill speed"></div>
-            <div id="hud-cruise-tick" class="speed-tick"></div>
-            <div id="hud-max-tick" class="speed-tick max"></div>
-          </div>
-        </div>
 
-        <div class="bar-group">
-          <div class="bar-label">
-            <span>CASCO</span>
-            <span id="hud-hp-text">48 / 48</span>
-          </div>
-          <div class="bar-track"><div id="hud-hp-bar" class="bar-fill hp"></div></div>
-        </div>
+          <div class="gauge-list">
+            <div class="bar-group gauge gauge-small">
+              <div class="bar-track speed-track">
+                <div id="hud-speed-bar" class="bar-fill speed"></div>
+                <div id="hud-cruise-tick" class="speed-tick"></div>
+                <div id="hud-max-tick" class="speed-tick max"></div>
+              </div>
+              <div class="bar-label speed-label-row">
+                <span><kbd id="key-s" class="mini-key">S</kbd> VEL <kbd id="key-w" class="mini-key">W</kbd></span>
+                <span id="hud-throttle-state" class="key-hint">CRUCERO</span>
+              </div>
+            </div>
 
-        <div class="bar-group">
-          <div class="bar-label">
-            <span>IMPULSO</span>
-            <span id="hud-boost-hint" class="key-hint">SHIFT</span>
-          </div>
-          <div class="bar-track"><div id="hud-boost-bar" class="bar-fill boost"></div></div>
-        </div>
+            <div class="bar-group gauge gauge-small">
+              <div class="bar-track"><div id="hud-boost-bar" class="bar-fill boost"></div></div>
+              <div class="bar-label">
+                <span>IMPULSO</span>
+                <span id="hud-boost-hint" class="key-hint">SHIFT</span>
+              </div>
+            </div>
 
-        <div class="bar-group">
-          <div class="bar-label">
-            <span id="hud-sec-name">SECUNDARIA</span>
-            <span id="hud-sec-state" class="key-hint">F</span>
+            <div class="bar-group gauge gauge-small">
+              <div class="bar-track"><div id="hud-sec-bar" class="bar-fill secondary"></div></div>
+              <div class="bar-label">
+                <span id="hud-sec-name">SECUNDARIA</span>
+                <span id="hud-sec-state" class="key-hint">F</span>
+              </div>
+            </div>
           </div>
-          <div class="bar-track"><div id="hud-sec-bar" class="bar-fill secondary"></div></div>
         </div>
       </section>
 
@@ -165,6 +170,9 @@
       <div id="radar-frame" class="radar-frame hidden">
         <span id="radar-label" class="radar-label">RADAR · TAB</span>
       </div>
+      <!-- Frosted-glass backdrops (under the HUD canvas): minimap + ship panel -->
+      <div class="hud-glass hud-glass-map"></div>
+      <div id="hud-glass-ship" class="hud-glass hidden"></div>
 
       <!-- Clean Left-Aligned Floating Menu over Live 3D Sky -->
       <div id="deploy-overlay" class="deploy-overlay">
