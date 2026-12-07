@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { BASE_PERKS, PALETTE, TEAM, TEAM_META, WORLD } from './constants.js';
-import { mergeColoredBoxes } from './voxelBuilder.js';
+import { BASE_PERKS, PALETTE, TEAM, TEAM_META, WORLD, THEMES } from './constants.js';
+import { mergeColoredBoxes, remapGeometryColors } from './voxelBuilder.js';
 
 // Shared sun direction for light, shadows, sky halo, water glints and cloud shading
 const SUN_DIR = new THREE.Vector3(700, 640, 460).normalize();
@@ -1906,6 +1906,7 @@ export class World {
       fog: false,
       toneMapped: false
     });
+    this.skyMat = skyMat;
     this.skyDome = new THREE.Mesh(skyGeo, skyMat);
     this.skyDome.renderOrder = -10;
     this.scene.add(this.skyDome);
@@ -1920,6 +1921,7 @@ export class World {
 
     // Sky-to-turquoise bounce light keeps shadows lively (never muddy)
     const hemi = new THREE.HemisphereLight(0xeef8ff, 0x3ec2d6, 0.78);
+    this.hemiLight = hemi;
     this.scene.add(hemi);
 
     // Warm, slightly lower sun => longer, more readable voxel shadows
@@ -1943,6 +1945,7 @@ export class World {
 
     // Cool sky rim-fill from the opposite side to carve voxel faces
     const rimLight = new THREE.DirectionalLight(0x9ee0ff, 0.55);
+    this.rimLight = rimLight;
     rimLight.position.set(-580, 380, -520);
     this.scene.add(rimLight);
   }
@@ -2350,7 +2353,7 @@ export class World {
       }
     }
 
-    const terrainGeo = mergeColoredBoxes(allBoxes, { jitter: 0.045 });
+    const terrainGeo = mergeColoredBoxes(allBoxes, { jitter: 0.045, trackBase: true });
     const terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.82,
@@ -2403,6 +2406,60 @@ export class World {
   canForwardSpawn(teamId) {
     const baseC = this.getForwardBase();
     return !!(baseC && baseC.owner === teamId && !baseC.contested);
+  }
+
+  // Apply a match ambience (THEMES in constants.js): sky, fog, sun/moon, lights, ocean, clouds and
+  // the baked island/tree colours. Returns the theme's tone-mapping exposure for the renderer.
+  applyTheme(name) {
+    const th = THEMES[name] || THEMES.day;
+    this.themeName = THEMES[name] ? name : 'day';
+    const C = (hex) => new THREE.Color(hex);
+
+    SUN_DIR.set(th.sunDir[0], th.sunDir[1], th.sunDir[2]).normalize();
+
+    this.scene.background = C(th.skyHorizon);
+    this.scene.fog.color.setHex(th.fog);
+
+    const su = this.skyMat.uniforms;
+    su.uTop.value.setHex(th.skyTop);
+    su.uHorizon.value.setHex(th.skyHorizon);
+    su.uBelow.value.setHex(th.skyBelow);
+    su.uSunColor.value.setHex(th.skySun);
+    su.uSunDir.value.copy(SUN_DIR);
+
+    this.sunVisual.material.color.setRGB(th.sunVisual[0], th.sunVisual[1], th.sunVisual[2]);
+    this.sunLight.color.setHex(th.sunColor);
+    this.sunLight.intensity = th.sunIntensity;
+    this.sunLight.position.copy(SUN_DIR).multiplyScalar(1700);
+    this.hemiLight.color.setHex(th.hemi[0]);
+    this.hemiLight.groundColor.setHex(th.hemi[1]);
+    this.hemiLight.intensity = th.hemi[2];
+    this.rimLight.color.setHex(th.rim[0]);
+    this.rimLight.intensity = th.rim[1];
+
+    const ou = this.oceanUniforms;
+    if (ou) {
+      ou.uBaseColor.value.setHex(th.ocean);
+      ou.uDeepColor.value.setHex(th.oceanDeep);
+      ou.uFoamColor.value.setHex(th.oceanFoam);
+      ou.uShallowColor.value.setHex(th.oceanShallow);
+      ou.uSkyColor.value.setHex(th.oceanSky);
+      ou.uSunColor.value.setHex(th.oceanSun);
+      ou.uSunDir.value.copy(SUN_DIR);
+      ou.uFogColor.value.setHex(th.fog);
+    }
+
+    for (const c of this.cloudList || []) {
+      const u = c.mat.uniforms;
+      u.uTopColor.value.setHex(th.cloudTop);
+      u.uMidColor.value.setHex(th.cloudMid);
+      u.uBellyColor.value.setHex(th.cloudBelly);
+      u.uFogColor.value.setHex(th.fog);
+      u.uSunDir.value.copy(SUN_DIR);
+    }
+
+    if (this.terrainMesh) remapGeometryColors(this.terrainMesh.geometry, th.veg);
+    return th.exposure;
   }
 
   getCloudDensity(pos) {

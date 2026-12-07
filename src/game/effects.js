@@ -7,7 +7,10 @@ const MAX_FIRE = 800;
 // explosions, recycling every slot in under a second, so explosion smoke and wreckage vanished
 // abruptly. Foam now has its own pool and can never steal explosion particles.
 const MAX_FOAM = 1100;
-const MAX_FLASH_LIGHTS = 1;
+// Explosion lights: 1 by day (as before); at night 4, plus 2 short muzzle-flash lights near
+// the camera, so gunfire and blasts light up planes, ships and the sea
+const MAX_FLASH_LIGHTS = 4;
+const MUZZLE_LIGHTS = 2;
 
 const _cStart = new THREE.Color();
 const _cMid = new THREE.Color();
@@ -60,9 +63,10 @@ export class VoxelEffects {
     // 3. Pooled dynamic PointLights for explosion & fireball illumination
     this.flashLights = [];
     this.flashCursor = 0;
-    for (let i = 0; i < MAX_FLASH_LIGHTS; i++) {
-      const light = new THREE.PointLight(0xff8c2b, 0, 260, 1.5);
+    for (let i = 0; i < MAX_FLASH_LIGHTS + MUZZLE_LIGHTS; i++) {
+      const light = new THREE.PointLight(i < MAX_FLASH_LIGHTS ? 0xff8c2b : 0xffb257, 0, 260, 1.5);
       light.position.set(0, -999, 0);
+      light.visible = i === 0; // day: a single flash light (unchanged cost); night enables the rest
       scene.add(light);
       this.flashLights.push({
         light,
@@ -71,6 +75,9 @@ export class VoxelEffects {
         peakIntensity: 0
       });
     }
+    this.nightMode = false;
+    this.muzzleCursor = 0;
+    this.muzzleCooldown = 0;
 
     // 4. Pooled expanding 3D EMP shockwave rings/shells
     this.empWaves = [];
@@ -273,9 +280,26 @@ export class VoxelEffects {
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
 
+  // Night: more lights, brighter and wider so blasts light the scene (theme switch only, so the
+  // light count changes once per match, never mid-fight)
+  setNightMode(on) {
+    this.nightMode = !!on;
+    this.flashLights.forEach((slot, i) => {
+      slot.light.visible = on || i === 0;
+      slot.light.distance = i < MAX_FLASH_LIGHTS ? (on ? 520 : 260) : 140;
+      slot.light.intensity = 0;
+      slot.peakIntensity = 0;
+    });
+    this.flashCursor = 0;
+  }
+
   _spawnFlashLight(pos, intensity = 22, duration = 0.48) {
     const slot = this.flashLights[this.flashCursor];
-    this.flashCursor = (this.flashCursor + 1) % MAX_FLASH_LIGHTS;
+    this.flashCursor = (this.flashCursor + 1) % (this.nightMode ? MAX_FLASH_LIGHTS : 1);
+    if (this.nightMode) {
+      intensity *= 2.4;
+      duration *= 1.35;
+    }
     slot.light.position.set(pos.x, pos.y, pos.z);
     slot.light.intensity = intensity;
     slot.peakIntensity = intensity;
@@ -744,6 +768,22 @@ export class VoxelEffects {
   }
 
   spawnMuzzleFlash(pos, vel, style = 'default') {
+    // Night: gunfire near the camera flickers a short warm light on the plane / ship and around it
+    if (this.nightMode && this._camPos && this.muzzleCooldown <= 0) {
+      const dx = pos.x - this._camPos.x;
+      const dy = pos.y - this._camPos.y;
+      const dz = pos.z - this._camPos.z;
+      if (dx * dx + dy * dy + dz * dz < 420 * 420) {
+        const slot = this.flashLights[MAX_FLASH_LIGHTS + (this.muzzleCursor++ % MUZZLE_LIGHTS)];
+        const big = style === 'naval';
+        slot.light.position.set(pos.x, pos.y, pos.z);
+        slot.light.intensity = big ? 40 : 14;
+        slot.peakIntensity = slot.light.intensity;
+        slot.life = 0;
+        slot.maxLife = big ? 0.22 : 0.07;
+        this.muzzleCooldown = 0.035;
+      }
+    }
     if (style === 'naval') {
       // Dramatic naval cannon / rocket launch blast: white-gold flash + billowing smoke + hot sparks
       this._allocFire({
@@ -1398,6 +1438,7 @@ export class VoxelEffects {
 
   update(dt, camPos = null) {
     this._camPos = camPos;
+    this.muzzleCooldown = Math.max(0, this.muzzleCooldown - dt);
     this._updatePool(dt, this.solidParticles, this.solidMesh, MAX_SOLID);
     this._updatePool(dt, this.fireParticles, this.fireMesh, MAX_FIRE);
     this._updatePool(dt, this.foamParticles, this.foamMesh, MAX_FOAM);

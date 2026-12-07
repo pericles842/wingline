@@ -22,6 +22,11 @@ export function mergeColoredBoxes(boxes, opts = {}) {
   const useAO = opts.ao !== false;
   const jitter = opts.jitter || 0;
   const count = boxes.length;
+  // opts.trackBase: remember each vertex's source hex + its shading factor so the colours can be
+  // remapped later (match ambiences recolour islands/trees without rebuilding the geometry)
+  const track = !!opts.trackBase;
+  const baseHex = track ? new Uint32Array(count * _vertCount) : null;
+  const baseFactor = track ? new Float32Array(count * _vertCount) : null;
   const positions = new Float32Array(count * _vertCount * 3);
   const normals = new Float32Array(count * _vertCount * 3);
   const colors = new Float32Array(count * _vertCount * 3);
@@ -38,9 +43,10 @@ export function mergeColoredBoxes(boxes, opts = {}) {
     let cr = _tmpColor.r;
     let cg = _tmpColor.g;
     let cb = _tmpColor.b;
+    let k = 1;
     if (jitter > 0) {
       const h = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
-      const k = 1 + ((h - Math.floor(h)) - 0.5) * 2 * jitter;
+      k = 1 + ((h - Math.floor(h)) - 0.5) * 2 * jitter;
       cr *= k;
       cg *= k;
       cb *= k;
@@ -95,6 +101,10 @@ export function mergeColoredBoxes(boxes, opts = {}) {
       colors[out] = cr * shade;
       colors[out + 1] = cg * shade;
       colors[out + 2] = cb * shade;
+      if (track) {
+        baseHex[vBase + v] = color;
+        baseFactor[vBase + v] = k * shade;
+      }
     }
 
     for (let i = 0; i < _idxCount; i++) {
@@ -108,7 +118,31 @@ export function mergeColoredBoxes(boxes, opts = {}) {
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
   geo.computeBoundingSphere();
+  if (track) geo.userData.colorBase = { hex: baseHex, factor: baseFactor };
   return geo;
+}
+
+/** Recolour a geometry built with { trackBase: true }: map is { dayHex: newHex } (missing = keep). */
+const _remapColor = new THREE.Color();
+export function remapGeometryColors(geo, map) {
+  const base = geo.userData.colorBase;
+  if (!base) return;
+  const col = geo.attributes.color.array;
+  const cache = new Map();
+  for (let i = 0; i < base.hex.length; i++) {
+    const h = base.hex[i];
+    let c = cache.get(h);
+    if (!c) {
+      _remapColor.setHex(map[h] !== undefined ? map[h] : h);
+      c = [_remapColor.r, _remapColor.g, _remapColor.b];
+      cache.set(h, c);
+    }
+    const f = base.factor[i];
+    col[i * 3] = c[0] * f;
+    col[i * 3 + 1] = c[1] * f;
+    col[i * 3 + 2] = c[2] * f;
+  }
+  geo.attributes.color.needsUpdate = true;
 }
 
 export function resolveVoxelRoleColor(role, teamId) {

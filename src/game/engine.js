@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { CLASS_ORDER, TEAM_ROSTER_CLASSES } from './classes.js';
-import { getTicketBleedRate, TEAM, WORLD } from './constants.js';
+import { getTicketBleedRate, TEAM, WORLD, THEMES } from './constants.js';
 import { World } from './world.js';
 import { VoxelEffects } from './effects.js';
 import { WeaponSystem } from './weapons.js';
 import { Aircraft } from './aircraft.js';
 import { BotAI } from './ai.js';
 import { SoundEngine } from './audio.js';
+import { MusicPlayer } from './music.js';
 import { HUD } from './hud.js';
 import { NavalForces } from './naval.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -73,6 +74,7 @@ export class GameEngine {
     this.weapons = new WeaponSystem(this.scene, this.effects);
     this.ai = new BotAI();
     this.sound = new SoundEngine();
+    this.music = new MusicPlayer(this.sound); // experimental original theme (starts on first click)
     this.naval = new NavalForces(this.scene, this.effects, this.weapons);
     this.ai.navalTargets = this.naval.ships;
     this.playerShip = null;
@@ -209,6 +211,12 @@ export class GameEngine {
     this.lastPlayerKillTime = -99;
     this.playerStats = { kills: 0, deaths: 0, captures: 0, turretsDestroyed: 0 };
     this.world.resetBases();
+    // Random ambience every match: day, autumn sunset or night
+    const themeNames = Object.keys(THEMES);
+    const pick = themeNames[Math.floor(Math.random() * themeNames.length)];
+    this.renderer.toneMappingExposure = this.world.applyTheme(pick);
+    this.effects.setNightMode(pick === 'night');
+    this.hud.showToast(`AMBIENTE: ${THEMES[pick].label}`, 2.6);
     this.weapons.clear();
     this.effects.clear();
     this.hud.hideMatchEnd();
@@ -233,6 +241,7 @@ export class GameEngine {
     this.hud.showDeployOverlay('start', 0, false);
     if (!initial) {
       this.sound.unlock();
+      this.music.start();
     }
   }
 
@@ -241,6 +250,7 @@ export class GameEngine {
     if (this.mode === 'respawn' && this.player.respawnTimer > 0) return;
 
     this.sound.unlock();
+    this.music.start();
     this._releaseShip();
     const wasAlive = this.player.alive;
     const classChanged = this.player.classId !== classId;
@@ -374,6 +384,7 @@ export class GameEngine {
     if (this.matchEnded) return;
     if (this.mode === 'respawn' && this.player.respawnTimer > 0) return;
     this.sound.unlock();
+    this.music.start();
     const type = unit.startsWith('destroyer') ? 'destroyer' : unit;
     const seat = unit === 'destroyer-gunner' ? 'gunner' : 'captain';
     const ship = this.naval.pickShipForPlayer(TEAM.BLUE, type, this.playerShip);
@@ -640,6 +651,7 @@ export class GameEngine {
       if (this.mode !== 'flying' && this.mode !== 'naval') return;
       if (e.target.closest('button') || e.target.closest('#settings-popover')) return;
       this.sound.unlock();
+      this.music.start();
       if (e.button === 0) this.mouseDownLeft = true;
       if (e.button === 2) this.mouseDownRight = true;
     });
@@ -1782,6 +1794,12 @@ export class GameEngine {
       this._fpsFrames = 0;
       this._fpsTimer = 0;
       this.hud.setQualityLabel(this.fastMode, this._fpsValue);
+    }
+
+    const musicMode = this.mode === 'flying' || this.mode === 'naval' ? 'combat' : 'menu';
+    if (musicMode !== this._musicMode) {
+      this._musicMode = musicMode;
+      this.music.setMode(musicMode);
     }
 
     this.hud.leadInfo = this.leadInfo;

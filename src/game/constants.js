@@ -126,3 +126,53 @@ export function getTicketBleedRate(ownBases, enemyBases) {
   if (diff === 2) return 3.2;
   return 1.8;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Match ambiences (experimental): one is picked at random for every match.
+// 'day' reproduces the original look exactly. The world is always BUILT with day colours;
+// `veg` remaps baked island/tree colours (day hex -> theme hex) when the theme is applied.
+// ---------------------------------------------------------------------------------------------
+export const THEMES = {
+  day: {
+    label: 'DÍA',
+    skyTop: 0x3b99f0, skyHorizon: 0x9bd7ff, skyBelow: 0x1697b8, skySun: 0xfff1c9, fog: 0x9ad4fa,
+    sunDir: [700, 640, 460], sunColor: 0xfff1d6, sunIntensity: 2.55, sunVisual: [2.6, 2.45, 2.0],
+    hemi: [0xeef8ff, 0x3ec2d6, 0.78], rim: [0x9ee0ff, 0.55],
+    ocean: 0x40bbd7, oceanDeep: 0x2689a6, oceanFoam: 0xb4f2ff, oceanShallow: 0x7ee8e0,
+    oceanSky: 0xc4ecff, oceanSun: 0xfff6dc,
+    cloudTop: 0xffffff, cloudMid: 0xe6f5ff, cloudBelly: 0x9bd2f2,
+    exposure: 1.16,
+    veg: {}
+  },
+  autumn: {
+    label: 'OTOÑO · ATARDECER',
+    skyTop: 0x3d5fa8, skyHorizon: 0xffb27a, skyBelow: 0x24607a, skySun: 0xffbe73, fog: 0xf0b585,
+    sunDir: [700, 300, 460], sunColor: 0xffb470, sunIntensity: 2.5, sunVisual: [2.8, 1.9, 1.1],
+    hemi: [0xffd6b0, 0x3d8796, 0.74], rim: [0x8fa8ff, 0.5],
+    ocean: 0x2f9db5, oceanDeep: 0x1d6688, oceanFoam: 0xffe8cc, oceanShallow: 0x6fd0c0,
+    oceanSky: 0xffcfa3, oceanSun: 0xffc283,
+    cloudTop: 0xffffff, cloudMid: 0xffdcc0, cloudBelly: 0xc98d9a,
+    exposure: 1.16,
+    // grass -> ochre, leaves -> orange / crimson / amber, sand warmer; evergreens stay green
+    veg: {
+      0x62cc5c: 0xc2a14a, 0x49b048: 0x9a7a34, 0xf7e1a0: 0xf2cf8c,
+      0x56c45a: 0xe2672c, 0x74d46a: 0xf0a531, 0x4fb84e: 0xc9412b,
+      0x3f9e46: 0x4f7d40
+    }
+  },
+  night: {
+    label: 'NOCHE',
+    skyTop: 0x040a1c, skyHorizon: 0x1c3258, skyBelow: 0x071a2b, skySun: 0xbfd2ff, fog: 0x15243f,
+    sunDir: [-520, 560, -380], sunColor: 0xa9c1ff, sunIntensity: 1.25, sunVisual: [1.9, 2.0, 2.3],
+    hemi: [0x6a82b8, 0x163646, 0.7], rim: [0x9fb4ff, 0.42],
+    ocean: 0x124568, oceanDeep: 0x08233c, oceanFoam: 0xa9c9f0, oceanShallow: 0x2f8a96,
+    oceanSky: 0x4a66a6, oceanSun: 0xdfe8ff,
+    cloudTop: 0xb9c7e8, cloudMid: 0x8295c0, cloudBelly: 0x3b4b70,
+    exposure: 1.02,
+    // moonlit: grass and leaves a bit cooler / deeper so the islands read as night
+    veg: {
+      0x62cc5c: 0x3f8a5a, 0x49b048: 0x2f7148, 0xf7e1a0: 0xb9b4a0,
+      0x56c45a: 0x3a8656, 0x74d46a: 0x4a9866, 0x4fb84e: 0x2f7a4c, 0x3f9e46: 0x2a6640
+    }
+  }
+};
