@@ -195,9 +195,40 @@ Lo que se mantiene igual:
 - **Vida de los aviones:** Caza 70 (antes 58), Enjambre 64 (antes 72), Artillado 100.
 - **Marcadores de base:** fondo oscuro con borde blanco fino (estilo del menú), letra en el color del dueño y barra de color debajo.
 - **Panel inferior derecho con círculos:** las barras del avión y del barco ahora son indicadores circulares. La vida/casco es el círculo grande; velocidad/máquinas, impulso/turbo, armas y oxígeno son círculos pequeños con su estado al lado. Sin recuadro: el contraste lo da un degradado desde el borde inferior de la pantalla (el mismo lenguaje que el menú), más un disco oscuro detrás de cada círculo y avisos en tarjetas con borde blanco fino.
+### Cómo funciona la puntería de Wingline (y en qué se diferencia del estándar)
+
+Wingline es un juego **casual**, para echar una partida y pasarlo bien, no para dedicarle horas a aprender a pilotar. Por eso la puntería es **híbrida**: toma lo estándar de los juegos de aviones y le añade una ayuda de shooter.
+
+**Lo que es igual que en los juegos de aviones (War Thunder Arcade, World of Warplanes, Battlefield):**
+
+- **El ratón dirige el avión:** el cursor marca hacia dónde quieres ir y el avión gira solo hacia él.
+- **Las balas heredan la velocidad del avión:** la ráfaga viaja con el avión y no se queda atrás.
+- **Círculo de anticipación** sobre el enemigo fijado, que marca dónde disparar.
+
+**Lo que es propio de Wingline ("jugabilidad libre"):**
+
+- **Las armas giran hacia el cursor**, hasta **45° del morro**. Las balas van donde pones el ratón aunque el avión todavía apunte a otro lado; se apunta como en un shooter.
+- Las armas convergen a la **distancia real** de lo que hay bajo el cursor (el enemigo fijado o el mar), así que no hay paralaje entre la cámara y las alas.
+- El disparo **compensa la velocidad del propio avión**, así que las balas llegan al cursor también en movimiento.
+- Ayudas invisibles: las balas del jugador tienen **1,6 m extra de margen** contra aviones, y la ayuda de puntería se activa al poner el cursor sobre el círculo rojo.
+
+**Cómo es el estándar ("armas fijas al morro"):**
+
+- Las armas van **fijas al morro**: las balas salen siempre recto desde el avión.
+- La mira es un punto fijo delante del morro, separado del cursor. Para acertar hay que **colocar el avión**, poniendo el morro por delante del enemigo.
+- Es más difícil al principio y premia pilotar: los duelos son persecuciones.
+
+| | Wingline (libre) | Estándar (armas fijas al morro) |
+|---|---|---|
+| Curva de aprendizaje | Corta: se apunta con el ratón | Larga: hay que aprender a colocar el avión |
+| Qué premia | Apuntar rápido | Pilotar y maniobrar |
+| Sensación | Shooter aéreo arcade | Simulador arcade |
+| Bots | Disparan siempre hacia su morro (como el estándar) | Igual |
+
 ### Pendiente o ideas
 
 - Afinar los números del balance jugando.
+- **Modo de puntería "estándar" opcional (idea a futuro):** añadir en Ajustes un selector *Puntería: Libre / Estándar*. En el modo estándar las armas irían fijas al morro (o con un cono pequeño, de unos 10–15°), la mira se fijaría delante del morro en la distancia de convergencia y el cursor quedaría solo como punto de dirección. La jugabilidad libre seguiría siendo la predeterminada. Ya se probó una versión ("convergencia", tecla V) y se retiró para mantener el juego sencillo; si se recupera, debería ser opcional y estar en Ajustes, no en una tecla.
 
 ## Estructura
 
