@@ -416,6 +416,86 @@ function buildSandbar(cx, cz, ry) {
   return { boxes, colliders: [{ x: cx, z: cz, r: 30, topY: 6 }] };
 }
 
+// Small decorative voxel islet for Free Mode: sandy beach, stepped grass hill, palms/trees & optional dock
+function buildMiniIslet(cx, cz, scale = 1, seed = 1) {
+  const boxes = [];
+  let s = seed * 1337 + 97;
+  const rnd = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+  const ry = rnd() * Math.PI * 2;
+  const cosY = Math.cos(ry);
+  const sinY = Math.sin(ry);
+  const P = (lx, lz) => [cx + lx * cosY + lz * sinY, cz - lx * sinY + lz * cosY];
+
+  const baseW = 40 * scale;
+  const baseD = 32 * scale;
+  boxes.push({ x: cx, y: 1.3 * scale, z: cz, sx: baseW, sy: 3.0 * scale, sz: baseD, ry, color: PALETTE.sand });
+  boxes.push({
+    x: cx + (rnd() - 0.5) * 4 * scale,
+    y: 3.4 * scale,
+    z: cz + (rnd() - 0.5) * 4 * scale,
+    sx: baseW * 0.72,
+    sy: 2.6 * scale,
+    sz: baseD * 0.7,
+    ry,
+    color: PALETTE.grass
+  });
+
+  // Low stepped rocky/grassy hillock
+  const [hx, hz] = P(4 * scale, -2 * scale);
+  const hillH = (5.5 + rnd() * 4.5) * scale;
+  boxes.push({
+    x: hx,
+    y: 4.5 * scale + hillH * 0.5,
+    z: hz,
+    sx: 17 * scale,
+    sy: hillH,
+    sz: 15 * scale,
+    ry: ry + 0.25,
+    color: PALETTE.rock
+  });
+  boxes.push({
+    x: hx,
+    y: 4.5 * scale + hillH + 1.2 * scale,
+    z: hz,
+    sx: 15 * scale,
+    sy: 2.4 * scale,
+    sz: 13 * scale,
+    ry: ry + 0.25,
+    color: rnd() > 0.5 ? PALETTE.grass : PALETTE.grassDark
+  });
+
+  // Trees & tropical palms
+  const topY = 4.5 * scale + hillH + 2.4 * scale;
+  if (rnd() > 0.35) {
+    addVoxelTree(boxes, hx, topY, hz, (5 + rnd() * 2.5) * scale);
+  } else {
+    addPalm(boxes, hx, topY, hz, (6.5 + rnd() * 2.5) * scale);
+  }
+  const [p1x, p1z] = P(-10 * scale, 4 * scale);
+  addPalm(boxes, p1x, 4.4 * scale, p1z, (6 + rnd() * 2.5) * scale);
+  if (rnd() > 0.4) {
+    const [p2x, p2z] = P(-5 * scale, -8 * scale);
+    addVoxelTree(boxes, p2x, 4.4 * scale, p2z, (4.5 + rnd() * 2) * scale);
+  }
+
+  // Occasional small wooden pier jutting into the lagoon
+  if (rnd() > 0.5) {
+    const [dx, dz] = P(baseW * 0.52, 0);
+    boxes.push({ x: dx, y: 1.6, z: dz, sx: 14 * scale, sy: 0.7, sz: 3.4 * scale, ry, color: PALETTE.wood });
+  }
+
+  return {
+    boxes,
+    colliders: [
+      { x: cx, z: cz, r: 21 * scale, topY: 6 * scale },
+      { x: hx, z: hz, r: 10 * scale, topY: topY + 6 * scale }
+    ]
+  };
+}
+
 function createCloudShaderMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -1836,6 +1916,8 @@ class CarrierStation {
   }
 }
 
+const MAX_SHORES = 32;
+
 export class World {
   constructor(scene) {
     this.scene = scene;
@@ -1848,7 +1930,8 @@ export class World {
 
     this._setupSkyAndLighting();
     this._buildArchipelago();
-    this._buildOcean(this.shores);
+    this._buildFreeIslets();
+    this._buildOcean(this.shores, this.freeShores);
     this._buildWaterFoamDetails();
     const builtClouds = buildClouds();
     this.clouds = builtClouds.group;
@@ -1950,13 +2033,7 @@ export class World {
     this.scene.add(rimLight);
   }
 
-  _buildOcean(shores = []) {
-    // Stylized Voronoi caustic water + lagoon shallows, animated shore foam,
-    // cartoon sun glints, sky Fresnel and real received shadows (planes/clouds/islands).
-    const geo = new THREE.PlaneGeometry(9600, 9600, 64, 64);
-    geo.rotateX(-Math.PI / 2);
-
-    const MAX_SHORES = 32;
+  _bakeShoreField(shores = []) {
     const shoreA = [];
     const shoreB = [];
     for (let i = 0; i < MAX_SHORES; i++) {
@@ -1964,6 +2041,48 @@ export class World {
       shoreA.push(s ? new THREE.Vector4(s.x, s.z, s.hx, s.hz) : new THREE.Vector4(1e5, 1e5, 1, 1));
       shoreB.push(s ? new THREE.Vector2(Math.cos(s.ry), Math.sin(s.ry)) : new THREE.Vector2(1, 0));
     }
+
+    const count = Math.min(shores.length, MAX_SHORES);
+    const N = 256;
+    const EXT = 1260;
+    const step = (EXT * 2) / N;
+    const halfDiag = step * 0.7072;
+    const data = new Uint8Array(N * N);
+    for (let j = 0; j < N; j++) {
+      const pz = -EXT + (j + 0.5) * step;
+      for (let i = 0; i < N; i++) {
+        const px = -EXT + (i + 0.5) * step;
+        let sd = 1e5;
+        for (let k = 0; k < count; k++) {
+          const a = shoreA[k];
+          const cs = shoreB[k];
+          const dx0 = px - a.x;
+          const dz0 = pz - a.y;
+          const dx = dx0 * cs.x - dz0 * cs.y;
+          const dz = dx0 * cs.y + dz0 * cs.x;
+          const qx = Math.abs(dx) - a.z + 4;
+          const qz = Math.abs(dz) - a.w + 4;
+          const r = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - 4;
+          if (r < sd) sd = r;
+        }
+        data[j * N + i] = Math.max(0, Math.min(255, Math.floor(sd - halfDiag)));
+      }
+    }
+    const tex = new THREE.DataTexture(data, N, N, THREE.RedFormat, THREE.UnsignedByteType);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    return { count, shoreA, shoreB, tex };
+  }
+
+  _buildOcean(shores = [], freeShores = []) {
+    // Stylized Voronoi caustic water + lagoon shallows, animated shore foam,
+    // cartoon sun glints, sky Fresnel and real received shadows (planes/clouds/islands).
+    const geo = new THREE.PlaneGeometry(9600, 9600, 64, 64);
+    geo.rotateX(-Math.PI / 2);
+
+    this._conquestShores = this._bakeShoreField(shores);
+    this._freeShores = this._bakeShoreField(freeShores);
 
     this.oceanUniforms = THREE.UniformsUtils.merge([
       THREE.UniformsLib.lights,
@@ -1979,51 +2098,14 @@ export class World {
         uFogColor: { value: new THREE.Color(PALETTE.fog) },
         uFogNear: { value: 1750.0 },
         uFogFar: { value: 4700.0 },
-        uShoreCount: { value: Math.min(shores.length, MAX_SHORES) },
+        uShoreCount: { value: this._conquestShores.count },
         receiveShadow: { value: true }
       }
     ]);
-    // Arrays are assigned after merge (merge clones values; keep these as plain arrays)
-    this.oceanUniforms.uShoreA = { value: shoreA };
-    this.oceanUniforms.uShoreB = { value: shoreB };
-
-    // PERFORMANCE: the shore distance used to be a 32-box loop for EVERY water pixel.
-    // Islands are static, so bake a coarse distance field once (256², ~10m texels). The shader
-    // reads it with one texture fetch and only runs the exact loop near the coast (< 48m),
-    // where foam needs metre precision. Stored conservatively (minus half a texel diagonal).
-    {
-      const N = 256;
-      const EXT = 1260;
-      const step = (EXT * 2) / N;
-      const halfDiag = step * 0.7072;
-      const data = new Uint8Array(N * N);
-      const nS = Math.min(shores.length, MAX_SHORES);
-      for (let j = 0; j < N; j++) {
-        const pz = -EXT + (j + 0.5) * step;
-        for (let i = 0; i < N; i++) {
-          const px = -EXT + (i + 0.5) * step;
-          let sd = 1e5;
-          for (let k = 0; k < nS; k++) {
-            const a = shoreA[k];
-            const cs = shoreB[k];
-            const dx0 = px - a.x;
-            const dz0 = pz - a.y;
-            const dx = dx0 * cs.x - dz0 * cs.y;
-            const dz = dx0 * cs.y + dz0 * cs.x;
-            const qx = Math.abs(dx) - a.z + 4;
-            const qz = Math.abs(dz) - a.w + 4;
-            const r = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - 4;
-            if (r < sd) sd = r;
-          }
-          data[j * N + i] = Math.max(0, Math.min(255, Math.floor(sd - halfDiag)));
-        }
-      }
-      const tex = new THREE.DataTexture(data, N, N, THREE.RedFormat, THREE.UnsignedByteType);
-      tex.magFilter = THREE.LinearFilter;
-      tex.minFilter = THREE.LinearFilter;
-      tex.needsUpdate = true;
-      this.oceanUniforms.uShoreTex = { value: tex };
-    }
+    // Arrays and textures are assigned after merge (merge clones values; keep these as plain references)
+    this.oceanUniforms.uShoreA = { value: this._conquestShores.shoreA };
+    this.oceanUniforms.uShoreB = { value: this._conquestShores.shoreB };
+    this.oceanUniforms.uShoreTex = { value: this._conquestShores.tex };
 
     const vertexShader = /* glsl */ `
       #include <common>
@@ -2132,7 +2214,7 @@ export class World {
 
         // Shore distance: baked coarse field everywhere; exact SDF loop only near the coast
         float sd = 200.0;
-        if (radial < 1260.0) {
+        if (uShoreCount > 0 && radial < 1260.0) {
           float coarse = texture2D(uShoreTex, wp / 2520.0 + 0.5).r * 255.0;
           sd = coarse < 48.0 ? shoreDist(wp) : coarse;
         }
@@ -2365,6 +2447,72 @@ export class World {
     this.scene.add(this.terrainMesh);
   }
 
+  // Scenic decorative mini-islands for Free Mode (no bases/carriers, low-profile landmarks + stone arches)
+  _buildFreeIslets() {
+    const boxes = [];
+    this.freeColliders = [];
+
+    const pieces = [
+      // Charming tropical mini-islets around the dogfight sea
+      buildMiniIslet(-290, -180, 1.05, 11),
+      buildMiniIslet(310, 175, 0.95, 22),
+      buildMiniIslet(-245, 305, 0.85, 33),
+      buildMiniIslet(265, -310, 1.0, 44),
+      buildMiniIslet(-535, -45, 1.1, 55),
+      buildMiniIslet(525, -25, 0.9, 66),
+      // Low palm sandbars for speed & altitude reference
+      buildSandbar(45, 125, 0.45),
+      buildSandbar(-115, -455, -1.9),
+      buildSandbar(145, 485, 0.85),
+      // Two natural stone arches you can thread your plane through
+      buildRockArch(0, -165, 0.25),
+      buildRockArch(-410, 385, -0.7),
+      // Perimeter sea stacks framing the horizon
+      buildSeaStack(690, -420, 44, 707),
+      buildSeaStack(-695, 415, 40, 808),
+      buildSeaStack(645, 455, 48, 909),
+      buildSeaStack(-645, -460, 42, 1010),
+      buildSeaStack(15, -690, 50, 1111)
+    ];
+
+    for (const p of pieces) {
+      boxes.push(...p.boxes);
+      if (p.colliders) this.freeColliders.push(...p.colliders);
+    }
+
+    for (const [rx, rz, sc] of [
+      [510, -510, 0.72],
+      [-510, 520, 0.78],
+      [760, 75, 0.7],
+      [-760, -85, 0.75]
+    ]) {
+      const rock = buildOuterRock(rx, rz, sc);
+      boxes.push(...rock.boxes);
+      this.freeColliders.push(rock.collider);
+    }
+
+    this.freeShores = [];
+    for (const b of boxes) {
+      const bottom = b.y - b.sy * 0.5;
+      const top = b.y + b.sy * 0.5;
+      if (bottom <= 0.8 && top > 0.4 && b.sx >= 12 && b.sz >= 10) {
+        this.freeShores.push({ x: b.x, z: b.z, hx: b.sx * 0.5, hz: b.sz * 0.5, ry: b.ry || 0 });
+      }
+    }
+
+    const geo = mergeColoredBoxes(boxes, { jitter: 0.045, trackBase: true });
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.82,
+      metalness: 0.03
+    });
+    this.freeIsletsMesh = new THREE.Mesh(geo, mat);
+    this.freeIsletsMesh.castShadow = true;
+    this.freeIsletsMesh.receiveShadow = true;
+    this.freeIsletsMesh.visible = false;
+    this.scene.add(this.freeIsletsMesh);
+  }
+
   resetBases() {
     for (const b of this.bases) {
       b.owner = TEAM.NEUTRAL;
@@ -2459,6 +2607,7 @@ export class World {
     }
 
     if (this.terrainMesh) remapGeometryColors(this.terrainMesh.geometry, th.veg);
+    if (this.freeIsletsMesh) remapGeometryColors(this.freeIsletsMesh.geometry, th.veg);
     return th.exposure;
   }
 
@@ -2483,9 +2632,26 @@ export class World {
     return maxDensity;
   }
 
+  setFreeMode(on) {
+    this.freeMode = !!on;
+    if (this.terrainMesh) this.terrainMesh.visible = !this.freeMode;
+    if (this.freeIsletsMesh) this.freeIsletsMesh.visible = this.freeMode;
+    for (const b of this.bases) b.group.visible = !this.freeMode;
+    for (const c of this.carriers) c.group.visible = !this.freeMode;
+    for (const wk of this.carrierWakes) wk.mesh.visible = !this.freeMode;
+    const sf = this.freeMode ? this._freeShores : this._conquestShores;
+    if (this.oceanUniforms && sf) {
+      this.oceanUniforms.uShoreCount.value = sf.count;
+      this.oceanUniforms.uShoreA.value = sf.shoreA;
+      this.oceanUniforms.uShoreB.value = sf.shoreB;
+      this.oceanUniforms.uShoreTex.value = sf.tex;
+    }
+  }
+
   getGroundHeight(x, z, padding = 0) {
     let h = WORLD.WATER_Y;
-    for (const c of this.colliders) {
+    const list = this.freeMode ? this.freeColliders : this.colliders;
+    for (const c of list || []) {
       const dx = x - c.x;
       const dz = z - c.z;
       const r = c.r + padding;
@@ -2497,6 +2663,16 @@ export class World {
   }
 
   getSpawnPoint(teamId, slotIndex = 0, spawnMode = 'carrier') {
+    if (this.freeMode) {
+      // Open-sky 10v10 formation spawns on opposing flanks facing the center dogfight zone
+      const side = teamId === TEAM.BLUE ? 1 : -1;
+      const spreadX = ((slotIndex % 5) - 2) * 85 + (Math.random() - 0.5) * 30;
+      const spreadZ = side * (310 + Math.floor(slotIndex / 5) * 75) + (Math.random() - 0.5) * 35;
+      const alt = 105 + (slotIndex % 4) * 28 + (Math.random() - 0.5) * 14;
+      const pos = new THREE.Vector3(spreadX, alt, spreadZ);
+      const yaw = side === 1 ? 0 : Math.PI;
+      return { position: pos, yaw };
+    }
     if ((spawnMode === 'baseB' || spawnMode === 'baseC') && this.canForwardSpawn(teamId)) {
       const fwdBase = this.getForwardBase();
       const home = this.spawns[teamId];
@@ -2529,6 +2705,7 @@ export class World {
   }
 
   getSupplyZones(teamId) {
+    if (this.freeMode) return [];
     return this.carriers.filter((c) => c.owner === teamId);
   }
 
@@ -2601,6 +2778,8 @@ export class World {
     if (this.oceanUniforms) {
       this.oceanUniforms.uTime.value = this.waterTime;
     }
+
+    if (this.freeMode) return;
 
     // Gentle lapping shoreline foam around every island
     for (const r of this.foamRings) {

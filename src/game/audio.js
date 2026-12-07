@@ -67,10 +67,16 @@ export class SoundEngine {
     this.pinkNoiseBuffer = null;
     this.explosionBuffers = [];
     this.explosionCursor = 0;
+    this.hitBuffers = [];
+    this.heavyHitBuffers = [];
+    this.killBuffers = [];
+    this.hitCursor = 0;
+    this.killCursor = 0;
     this.initialized = false;
 
     this.hitCombo = 0;
     this.lastHitAt = 0;
+    this.lastHitSoundAt = 0;
   }
 
   unlock() {
@@ -144,6 +150,21 @@ export class SoundEngine {
       this._bakeExplosionBuffer(sr, 1.45, 11),
       this._bakeExplosionBuffer(sr, 1.55, 29),
       this._bakeExplosionBuffer(sr, 1.38, 47)
+    ];
+
+    // Pre-baked Battlefield 1 style physical-modeling hitmarker & kill confirmation buffers
+    this.hitBuffers = [
+      this._bakeHitBuffer(sr, 17, false),
+      this._bakeHitBuffer(sr, 43, false),
+      this._bakeHitBuffer(sr, 79, false)
+    ];
+    this.heavyHitBuffers = [
+      this._bakeHitBuffer(sr, 101, true),
+      this._bakeHitBuffer(sr, 137, true)
+    ];
+    this.killBuffers = [
+      this._bakeKillBuffer(sr, 211),
+      this._bakeKillBuffer(sr, 257)
     ];
 
     // Engine hum (warm detuned prop/jet pair)
@@ -427,112 +448,341 @@ export class SoundEngine {
   }
 
   /**
-   * BF1-style hit & kill confirmation on the clean FEEDBACK bus.
-   *
-   * - Hit: original crisp "tck" hitmarker
-   * - Kill: the BF1 "thunk": weighty low drum-like impact + crunchy mid "thock" + a dark, short
-   *   metallic clank tail (no bright bell), with the guns ducked for a moment so it lands clearly.
-   *   Multi-kills step up slightly in pitch and add a second clank.
+   * Pre-bakes a dry, hyper-tactile Battlefield 1 style hitmarker ("thk / tck") sample-by-sample:
+   *  - Zero synth beeps, zero high-frequency hiss
+   *  - Tight damped physical knock (~250 Hz -> 120 Hz in 9ms) = solid tactile "meat"
+   *  - Crisp bandpassed dry click (~2.1 kHz, 5ms) = unmistakable BF1 hitmarker snap
+   *  - Heavy variant adds steel armor-plate thump + dry metallic crunch for bombs/torpedoes/cannons
    */
-  playHit(isKill = false, streak = 1) {
+  _bakeHitBuffer(sampleRate, seedOffset, heavy = false) {
+    const duration = heavy ? 0.135 : 0.062;
+    const length = Math.floor(sampleRate * duration);
+    const buffer = this.ctx.createBuffer(2, length, sampleRate);
+
+    let seed = (seedOffset * 92821 + 31337) | 0;
+    const nextRand = () => {
+      seed = (seed * 1664525 + 1013904223) | 0;
+      return ((seed >>> 0) / 4294967296) * 2 - 1;
+    };
+
+    const twoPi = Math.PI * 2;
+    const invSr = 1 / sampleRate;
+
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buffer.getChannelData(ch);
+      let clickHi = 0;
+      let clickLo = 0;
+      let crunchHi = 0;
+      let crunchLo = 0;
+      let knockPhase = ch * 0.14;
+      let heavyPhase = ch * 0.18;
+      let dcPrev = 0;
+      let peak = 0.0001;
+
+      const clickHiA = Math.min(0.95, twoPi * 3100 * invSr);
+      const clickLoA = Math.min(0.95, twoPi * 1550 * invSr);
+      const crunchHiA = Math.min(0.95, twoPi * (heavy ? 1500 : 2100) * invSr);
+      const crunchLoA = Math.min(0.95, twoPi * (heavy ? 420 : 880) * invSr);
+
+      for (let i = 0; i < length; i++) {
+        const t = i * invSr;
+        const w = nextRand();
+
+        // 1. Razor-short dry "tck" hitmarker click (bandpass 1.55–3.1 kHz, ~5ms decay)
+        clickHi += clickHiA * (w - clickHi);
+        clickLo += clickLoA * (clickHi - clickLo);
+        const clickBand = clickHi - clickLo;
+        const clickEnv = Math.min(1, t / 0.00045) * Math.exp(-t / 0.0052);
+        const click = clickBand * clickEnv * 3.1;
+
+        // 2. Meaty damped physical knock ("thk" — decays in ~8.5ms so it never sounds like a beep)
+        const knockFreq = 335 * Math.exp(-t * 110) + 122;
+        knockPhase += twoPi * knockFreq * invSr;
+        const knockEnv = Math.min(1, t / 0.0007) * Math.exp(-t / 0.0085);
+        const knock = Math.sin(knockPhase) * knockEnv * 1.15;
+
+        // 3. Dry fuselage / skin puncture micro-crunch (0..18ms)
+        crunchHi += crunchHiA * (w - crunchHi);
+        crunchLo += crunchLoA * (crunchHi - crunchLo);
+        const crunchBand = crunchHi - crunchLo;
+        const crunchEnv = Math.min(1, t / 0.0008) * Math.exp(-t / (heavy ? 0.036 : 0.0082));
+        const crunch = crunchBand * crunchEnv * (heavy ? 2.4 : 1.55);
+
+        let sample = click + knock + crunch;
+
+        // 4. Heavy ordnance / steel hull layer (cannons, rockets, missiles, bombs, torpedoes)
+        if (heavy) {
+          const hFreq = 160 * Math.exp(-t * 36) + 48;
+          heavyPhase += twoPi * hFreq * invSr;
+          const hEnv = Math.min(1, t / 0.0012) * Math.exp(-t / 0.034);
+          const armorThump = Math.sin(heavyPhase) * hEnv * 1.45;
+          // Short damped steel plate ring (inharmonic, gone in 40ms)
+          const plateEnv = Math.min(1, Math.max(0, (t - 0.002) / 0.001)) * Math.exp(-t / 0.028);
+          const plate =
+            (Math.sin(twoPi * 1140 * t + ch * 0.4) * 0.24 +
+              Math.sin(twoPi * 1845 * t + ch * 0.9) * 0.14) *
+            plateEnv;
+          sample += armorThump + plate;
+        }
+
+        // Warm analog saturation & DC block
+        sample = Math.tanh(sample * 1.35);
+        dcPrev = 0.994 * dcPrev + 0.006 * sample;
+        sample -= dcPrev;
+
+        // Clean end fade
+        const rem = duration - t;
+        if (rem < 0.008) sample *= rem / 0.008;
+
+        data[i] = sample;
+        const absS = Math.abs(sample);
+        if (absS > peak) peak = absS;
+      }
+
+      const norm = 0.92 / peak;
+      for (let i = 0; i < length; i++) data[i] *= norm;
+    }
+
+    return buffer;
+  }
+
+  /**
+   * Pre-bakes the iconic Battlefield 1 "KA-CHING!" kill confirmation sample-by-sample:
+   *  - 0ms: Tight chest punch + crisp double mechanical striker ("Ka-")
+   *  - +14ms: Physically struck vintage silver/brass coin / shell-casing "CHING!" using
+   *    inharmonic Bessel-disc eigenmodes with natural paired spin-shimmer beat (~34 Hz)
+   *    and a 4ms metal-on-metal impact spark (never a synth doorbell or musical fifth!)
+   *  - +26ms: Subtle dry structural crumple so it sits organically inside air/naval combat
+   */
+  _bakeKillBuffer(sampleRate, seedOffset) {
+    const duration = 0.46;
+    const length = Math.floor(sampleRate * duration);
+    const buffer = this.ctx.createBuffer(2, length, sampleRate);
+
+    let seed = (seedOffset * 71933 + 9187) | 0;
+    const nextRand = () => {
+      seed = (seed * 1664525 + 1013904223) | 0;
+      return ((seed >>> 0) / 4294967296) * 2 - 1;
+    };
+
+    const twoPi = Math.PI * 2;
+    const invSr = 1 / sampleRate;
+    const strikeAt = 0.0145;
+
+    // Authentic circular brass/silver coin & shell-casing inharmonic modes: [freqHz, tauSec, amp]
+    const modes = [
+      [1955, 0.125, 0.21],
+      [1978, 0.115, 0.14], // warm lower brass body pair
+      [3275, 0.195, 0.36],
+      [3309, 0.185, 0.27], // hero BF1 silver-coin shimmer beat (~34 Hz flutter!)
+      [4915, 0.11, 0.19],
+      [4952, 0.1, 0.12],   // upper metallic brilliance pair
+      [6830, 0.055, 0.14], // crystalline metallic sheen
+      [8920, 0.022, 0.1]   // instant steel striker glint
+    ];
+
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buffer.getChannelData(ch);
+      let punchPhase = ch * 0.1;
+      let chakHi = 0;
+      let chakLo = 0;
+      let sparkHi = 0;
+      let sparkLo = 0;
+      let tearHi = 0;
+      let tearLo = 0;
+      let dcPrev = 0;
+      let peak = 0.0001;
+
+      const chakHiA = Math.min(0.95, twoPi * 3400 * invSr);
+      const chakLoA = Math.min(0.95, twoPi * 950 * invSr);
+      const sparkHiA = Math.min(0.95, twoPi * 8200 * invSr);
+      const sparkLoA = Math.min(0.95, twoPi * 3100 * invSr);
+      const tearHiA = Math.min(0.95, twoPi * 1050 * invSr);
+      const tearLoA = Math.min(0.95, twoPi * 240 * invSr);
+
+      // Slight per-channel phase offsets give realistic physical stereo width to the coin ring
+      const modePhases = modes.map((_, idx) => (ch === 0 ? 0 : (idx * 1.17) % twoPi));
+      const modeDetune = ch === 0 ? 1.0 : 1.0008;
+
+      for (let i = 0; i < length; i++) {
+        const t = i * invSr;
+        const w = nextRand();
+
+        // 1. Tight chesty punch (0..80ms, clean decay so it never muddies the explosion)
+        const pFreq = 168 * Math.exp(-t * 36) + 46;
+        punchPhase += twoPi * pFreq * invSr;
+        const pEnv = Math.min(1, t / 0.0012) * Math.exp(-t / 0.038);
+        const punch = Math.sin(punchPhase) * pEnv * 0.85;
+
+        // 2. Dry crisp "KA-" mechanical striker + double micro-clack (t = 0ms & t = 7.5ms)
+        chakHi += chakHiA * (w - chakHi);
+        chakLo += chakLoA * (chakHi - chakLo);
+        const chakBand = chakHi - chakLo;
+        const c1 = Math.min(1, t / 0.0005) * Math.exp(-t / 0.011);
+        const t2 = t - 0.0075;
+        const c2 = t2 >= 0 ? Math.min(1, t2 / 0.0004) * Math.exp(-t2 / 0.0065) * 0.75 : 0;
+        const chak = chakBand * (c1 + c2) * 2.15;
+
+        // 3. Struck vintage silver/brass coin "CHING!" (+14.5ms)
+        let coin = 0;
+        const dt = t - strikeAt;
+        if (dt >= 0) {
+          // Instant steel-on-coin impact spark (0..4ms)
+          sparkHi += sparkHiA * (w - sparkHi);
+          sparkLo += sparkLoA * (sparkHi - sparkLo);
+          const sparkEnv = Math.min(1, dt / 0.00035) * Math.exp(-dt / 0.0042);
+          coin += (sparkHi - sparkLo) * sparkEnv * 1.9;
+
+          // Physical inharmonic metal disc eigenmodes
+          const atk = Math.min(1, dt / 0.0006);
+          for (let m = 0; m < modes.length; m++) {
+            const [f, tau, amp] = modes[m];
+            const env = atk * Math.exp(-dt / tau);
+            if (env > 0.0004) {
+              coin += Math.sin(twoPi * f * modeDetune * dt + modePhases[m]) * env * amp;
+            }
+          }
+        }
+
+        // 4. Subtle dry structural break tail (+26ms)
+        let tear = 0;
+        const tTear = t - 0.026;
+        if (tTear >= 0) {
+          tearHi += tearHiA * (w - tearHi);
+          tearLo += tearLoA * (tearHi - tearLo);
+          const tearEnv = Math.min(1, tTear / 0.008) * Math.exp(-tTear / 0.058);
+          tear = (tearHi - tearLo) * tearEnv * 0.95;
+        }
+
+        let sample = Math.tanh((punch + chak + coin + tear) * 1.15);
+        dcPrev = 0.995 * dcPrev + 0.005 * sample;
+        sample -= dcPrev;
+
+        const rem = duration - t;
+        if (rem < 0.03) sample *= rem / 0.03;
+
+        data[i] = sample;
+        const absS = Math.abs(sample);
+        if (absS > peak) peak = absS;
+      }
+
+      const norm = 0.94 / peak;
+      for (let i = 0; i < length; i++) data[i] *= norm;
+    }
+
+    return buffer;
+  }
+
+  /**
+   * Plays a pre-baked stereo feedback buffer with optional playbackRate & room reverb send.
+   */
+  _playFeedbackBuffer(buf, at, { vol = 0.6, rate = 1.0, rev = 0 } = {}) {
+    if (!buf) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, at);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(vol, at);
+    src.connect(g);
+    g.connect(this.feedbackBus);
+    if (rev > 0) {
+      const r = this.ctx.createGain();
+      r.gain.value = rev;
+      g.connect(r);
+      r.connect(this.reverbSend);
+    }
+    src.start(at);
+  }
+
+  /**
+   * Battlefield 1 style hitmarker & "KA-CHING!" kill confirmation on the clean FEEDBACK bus.
+   */
+  playHit(isKill = false, streak = 1, meta = {}) {
     if (!this.initialized || this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
     const fb = this.feedbackBus;
+    const targetType = meta.targetType || 'aircraft';
+    const damage = Number.isFinite(meta.damage) ? meta.damage : 10;
+    const hpRatio = Number.isFinite(meta.hpRatio) ? Math.max(0, Math.min(1, meta.hpRatio)) : 1;
 
     if (!isKill) {
-      if (now - this.lastHitAt < 0.36) {
-        this.hitCombo = Math.min(7, this.hitCombo + 1);
+      const isHeavy = damage >= 26;
+      const isMassive = damage >= 90;
+      // Clean anti-stacking gate so rapid 12-rps bursts sound like crisp "tck-tck-tck"
+      if (!isHeavy && now - this.lastHitSoundAt < 0.038) return;
+      this.lastHitSoundAt = now;
+
+      if (now - this.lastHitAt < 0.42) {
+        this.hitCombo = Math.min(8, this.hitCombo + 1);
       } else {
         this.hitCombo = 0;
       }
       this.lastHitAt = now;
-      const pitchStep = 1 + this.hitCombo * 0.028;
 
-      // 1. Crisp dry percussive hitmarker snap (signature BFV tight "tck")
-      const snap = this.ctx.createBufferSource();
-      snap.buffer = this.noiseBuffer;
-      const sf = this.ctx.createBiquadFilter();
-      sf.type = 'bandpass';
-      sf.frequency.value = 2850 * pitchStep;
-      sf.Q.value = 2.2;
-      const sg = this.ctx.createGain();
-      sg.gain.setValueAtTime(0.42, now);
-      sg.gain.exponentialRampToValueAtTime(0.0008, now + 0.024);
-      snap.connect(sf);
-      sf.connect(sg);
-      sg.connect(this.feedbackBus);
-      snap.start(now, Math.random() * 0.4, 0.035);
+      const lowHpBoost = targetType !== 'turret' && hpRatio < 0.4 ? (0.4 - hpRatio) / 0.4 : 0;
+      const jitter = 1 + (Math.random() - 0.5) * 0.045;
+      const isShip = targetType === 'ship' || targetType === 'destroyer';
+      const baseRate = isShip ? 0.88 : targetType === 'turret' ? 1.06 : 1.0;
+      const rate = baseRate * (1 + this.hitCombo * 0.014 + lowHpBoost * 0.09) * jitter;
 
-      // 2. Crisp short percussive pitch-drop "tock" body (gives tactile meat to every bullet hit!)
-      const tock = this.ctx.createOscillator();
-      const tg = this.ctx.createGain();
-      tock.type = 'triangle';
-      tock.frequency.setValueAtTime(1050 * pitchStep, now);
-      tock.frequency.exponentialRampToValueAtTime(290, now + 0.026);
-      tg.gain.setValueAtTime(0.26, now);
-      tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.028);
-      tock.connect(tg);
-      tg.connect(this.feedbackBus);
-      tock.start(now);
-      tock.stop(now + 0.032);
-
-      // 3. Subtle high metallic glint
-      const glint = this.ctx.createOscillator();
-      const gg = this.ctx.createGain();
-      glint.type = 'sine';
-      glint.frequency.setValueAtTime(3650 * pitchStep, now);
-      gg.gain.setValueAtTime(0.09, now);
-      gg.gain.exponentialRampToValueAtTime(0.0008, now + 0.032);
-      glint.connect(gg);
-      gg.connect(this.feedbackBus);
-      glint.start(now);
-      glint.stop(now + 0.036);
+      if (isHeavy && this.heavyHitBuffers.length) {
+        const buf = this.heavyHitBuffers[this.hitCursor++ % this.heavyHitBuffers.length];
+        this._playFeedbackBuffer(buf, now, {
+          vol: isMassive ? 0.84 : 0.68,
+          rate: isMassive ? rate * 0.88 : rate,
+          rev: 0.14
+        });
+      } else if (this.hitBuffers.length) {
+        const buf = this.hitBuffers[this.hitCursor++ % this.hitBuffers.length];
+        this._playFeedbackBuffer(buf, now, {
+          vol: 0.58 + lowHpBoost * 0.1,
+          rate,
+          rev: 0.04
+        });
+      }
       return;
     }
 
-    // Duck guns/engine so the kill lands
+    // --- BATTLEFIELD 1 "KA-CHING!" KILL CONFIRMATION ---
+    // Clear a crisp momentary pocket in guns & engine so the kill cuts right through
     this.combatDuck.gain.cancelScheduledValues(now);
-    this.combatDuck.gain.setValueAtTime(0.4, now);
+    this.combatDuck.gain.setValueAtTime(0.38, now);
+    this.combatDuck.gain.setValueAtTime(0.38, now + 0.038);
     this.combatDuck.gain.exponentialRampToValueAtTime(1.0, now + 0.3);
 
-    const sp = Math.pow(1.05, Math.min(4, Math.max(0, streak - 1)));
+    const streakRates = [1.0, 1.055, 1.11, 1.165, 1.22];
+    const sRate = streakRates[Math.min(streakRates.length - 1, Math.max(0, streak - 1))];
+    const isDestroyer = targetType === 'destroyer';
+    const isShip = targetType === 'ship' || isDestroyer;
+    const isTurret = targetType === 'turret';
 
-    // 1. Weighty drum-like impact
-    this._thump(now, { from: 118 * sp, to: 46, vol: 0.75, dur: 0.2, bus: fb });
-    // 2. Crunchy mid "thock"
-    this._noiseBurst(now, { type: 'lowpass', freq: 1500, freqEnd: 280, q: 1.4, vol: 0.55, dur: 0.12, attack: 0.001, bus: fb, rev: 0.25 });
-    // 3. Dry striker click on top
-    this._noiseBurst(now, { type: 'bandpass', freq: 3000, q: 2.2, vol: 0.42, dur: 0.022, bus: fb });
+    const killBuf = this.killBuffers[this.killCursor++ % this.killBuffers.length];
 
-    // 4. Dark short metallic clank (inharmonic, low) — the BF1 "armour" character
-    const clank = (at, f0, vol) => {
-      for (const [mul, dur, v] of [
-        [1, 0.32, 1],
-        [2.31, 0.18, 0.55],
-        [3.94, 0.09, 0.32]
-      ]) {
-        const o = this.ctx.createOscillator();
-        const g = this.ctx.createGain();
-        o.type = 'sine';
-        o.frequency.setValueAtTime(f0 * mul, at);
-        g.gain.setValueAtTime(0.0008, at);
-        g.gain.linearRampToValueAtTime(vol * v, at + 0.003);
-        g.gain.exponentialRampToValueAtTime(0.0005, at + dur);
-        o.connect(g);
-        g.connect(fb);
-        const r = this.ctx.createGain();
-        r.gain.value = 0.4;
-        g.connect(r);
-        r.connect(this.reverbSend);
-        o.start(at);
-        o.stop(at + dur + 0.02);
-      }
-    };
-    clank(now + 0.012, 660 * sp, 0.16);
-    if (streak >= 2) clank(now + 0.11, 660 * sp * 1.12, 0.12);
+    if (isTurret) {
+      this._playFeedbackBuffer(killBuf, now, { vol: 0.58, rate: 1.08, rev: 0.16 });
+      return;
+    }
 
-    // 5. Low debris tail
-    this._noiseBurst(now + 0.05, { type: 'lowpass', freq: 700, freqEnd: 160, q: 0.7, vol: 0.22, dur: 0.32, attack: 0.02, bus: fb, rev: 0.35 });
+    if (isDestroyer) {
+      this._thump(now, { from: 108, to: 32, vol: 0.68, dur: 0.22, bus: fb });
+      this._playFeedbackBuffer(killBuf, now, { vol: 0.86, rate: 0.84 * sRate, rev: 0.32 });
+      this._playFeedbackBuffer(killBuf, now + 0.095, { vol: 0.54, rate: 1.02 * sRate, rev: 0.3 });
+    } else if (isShip) {
+      this._thump(now, { from: 118, to: 38, vol: 0.52, dur: 0.17, bus: fb });
+      this._playFeedbackBuffer(killBuf, now, { vol: 0.82, rate: 0.91 * sRate, rev: 0.28 });
+    } else {
+      // Aircraft eliminated: pure iconic BF1 "KA-CHING!"
+      this._playFeedbackBuffer(killBuf, now, { vol: 0.8, rate: sRate, rev: 0.25 });
+    }
+
+    // Multi-kill echo: crisp higher silver ring on Double / Triple+ streaks
+    if (streak >= 2) {
+      this._playFeedbackBuffer(killBuf, now + 0.092, {
+        vol: 0.44,
+        rate: Math.min(1.42, (isShip ? 1.02 : 1.12) * sRate),
+        rev: 0.28
+      });
+    }
   }
 
   /**

@@ -130,6 +130,9 @@ export class GameEngine {
     this.scoreboardOpen = false;
     this.lockedTarget = null;
     this.lockStickyTimer = 0;
+    this.gameMode = 'free';
+    this.freeKills = { [TEAM.BLUE]: 0, [TEAM.RED]: 0 };
+    this.playerName = this._loadSavedName();
 
     this.hud = new HUD({
       onDeploy: (classId, spawnMode) => this._deployPlayer(classId, spawnMode),
@@ -139,6 +142,10 @@ export class GameEngine {
       },
       onToggleMute: () => this.sound.toggleMute(),
       onToggleQuality: () => this._toggleQualityMode(),
+      onPlayerNameChange: (raw) => this._setPlayerName(raw),
+      onSelectGameMode: (mode) => this._applyGameMode(mode, false),
+      onHomePlay: (mode) => this._startFromHome(mode),
+      onGoHome: () => this._openHomeScreen(),
       onChangeSensitivity: (val) => {
         this.sensitivity = THREE.MathUtils.clamp(val, 0.4, 1.4);
         return this.sensitivity;
@@ -164,7 +171,7 @@ export class GameEngine {
     // Blue Team: slot 0 is Player, slots 1..9 are allied bots
     for (let i = 0; i < WORLD.TEAM_SIZE; i++) {
       const isPlayer = i === 0;
-      const callsign = isPlayer ? 'TÚ' : `AZ-${String(i + 1).padStart(2, '0')}`;
+      const callsign = isPlayer ? this.playerName : `AZ-${String(i + 1).padStart(2, '0')}`;
       const plane = new Aircraft({
         id: uid++,
         callsign,
@@ -194,9 +201,98 @@ export class GameEngine {
     }
   }
 
-  resetMatch(initial = false) {
+  _loadSavedName() {
+    try {
+      const raw = (localStorage.getItem('wingline_nick') || '').trim().slice(0, 16);
+      return raw || 'TÚ';
+    } catch {
+      return 'TÚ';
+    }
+  }
+
+  _setPlayerName(raw) {
+    const clean = String(raw || '').trim().slice(0, 16);
+    this.playerName = clean || 'TÚ';
+    if (this.player) this.player.callsign = this.playerName;
+    if (this.playerShip) this.playerShip.playerName = this.playerName;
+    try {
+      if (clean) localStorage.setItem('wingline_nick', clean);
+      else localStorage.removeItem('wingline_nick');
+    } catch {}
+  }
+
+  _applyGameMode(mode, deployNow = false) {
+    const next = mode === 'conquest' ? 'conquest' : 'free';
+    const isFree = next === 'free';
+    this.gameMode = next;
+    this.world.setFreeMode(isFree);
+    this.naval.setFreeMode(isFree, this.world);
+    this.hud.setGameMode(next);
+    this.weapons.clear();
+    this.effects.clear();
+    this.lockedTarget = null;
+    this.freeKills[TEAM.BLUE] = 0;
+    this.freeKills[TEAM.RED] = 0;
     this.tickets[TEAM.BLUE] = WORLD.START_TICKETS;
     this.tickets[TEAM.RED] = WORLD.START_TICKETS;
+    this.bleedingTeam = TEAM.NEUTRAL;
+    this.dominationTeam = TEAM.NEUTRAL;
+    this.dominationTimer = WORLD.TOTAL_DOMINATION_TIME;
+    this.finalPhase = false;
+    this.matchEnded = false;
+    this._releaseShip();
+
+    if (!isFree) this.world.resetBases();
+    for (const a of this.aircraft) {
+      a.kills = 0;
+      a.deaths = 0;
+      a.captures = 0;
+      a.turretsDestroyed = 0;
+      if (a.isPlayer) {
+        if (!deployNow) a.hideForMenu();
+      } else {
+        a.spawn(this.world, 'carrier');
+        a.aiState.target = null;
+        a.aiState.patrolPoint = null;
+      }
+    }
+  }
+
+  _startFromHome(mode) {
+    this.sound.unlock();
+    const targetMode = mode === 'conquest' ? 'conquest' : 'free';
+    if (targetMode !== this.gameMode) {
+      this._applyGameMode(targetMode, false);
+    }
+    this.hud.hideHomeOverlay();
+    this.mode = 'menu';
+    document.body.classList.remove('is-flying');
+    this.hud.setMenuView(targetMode === 'free' ? 'plane' : 'picker');
+    this.hud.showDeployOverlay('start', 0, this.world.canForwardSpawn(TEAM.BLUE));
+  }
+
+  _openHomeScreen() {
+    this._releaseShip();
+    if (this.player?.alive) this.player.hideForMenu();
+    this.mode = 'home';
+    document.body.classList.remove('is-flying');
+    this.mouseDownLeft = false;
+    this.mouseDownRight = false;
+    this.scoreboardOpen = false;
+    this.hud.setScoreboardVisible(false, []);
+    this.hud.showHomeOverlay();
+  }
+
+  resetMatch(initial = false) {
+    const isFree = this.gameMode === 'free';
+    this.world.setFreeMode(isFree);
+    this.naval.setFreeMode(isFree, this.world);
+    this.hud.setGameMode(this.gameMode);
+    this.hud.setPlayerNameInput(this.playerName === 'TÚ' ? '' : this.playerName);
+    this.tickets[TEAM.BLUE] = WORLD.START_TICKETS;
+    this.tickets[TEAM.RED] = WORLD.START_TICKETS;
+    this.freeKills[TEAM.BLUE] = 0;
+    this.freeKills[TEAM.RED] = 0;
     this.bleedingTeam = TEAM.NEUTRAL;
     this.dominationTeam = TEAM.NEUTRAL;
     this.dominationTimer = WORLD.TOTAL_DOMINATION_TIME;
@@ -214,13 +310,14 @@ export class GameEngine {
     const pick = themeNames[Math.floor(Math.random() * themeNames.length)];
     this.renderer.toneMappingExposure = this.world.applyTheme(pick);
     this.effects.setNightMode(pick === 'night');
-    this.hud.showToast(`AMBIENTE: ${THEMES[pick].label}`, 2.6);
+    this.hud.setHomeThemeLabel(THEMES[pick].label);
+    if (!initial) this.hud.showToast(`AMBIENTE: ${THEMES[pick].label}`, 2.6);
     this.weapons.clear();
     this.effects.clear();
     this.hud.hideMatchEnd();
     this._releaseShip();
-    this.naval.reset(this.world);
-    this.hud.setMenuView('picker');
+    if (!isFree) this.naval.reset(this.world);
+    this.hud.setMenuView(isFree ? 'plane' : 'picker');
 
     for (const a of this.aircraft) {
       a.kills = 0;
@@ -228,16 +325,21 @@ export class GameEngine {
       a.captures = 0;
       a.turretsDestroyed = 0;
       if (a.isPlayer) {
+        a.callsign = this.playerName;
         a.hideForMenu();
       } else {
         a.spawn(this.world, 'carrier');
       }
     }
 
-    this.mode = 'menu';
-    document.body.classList.remove('is-flying');
-    this.hud.showDeployOverlay('start', 0, false);
-    if (!initial) {
+    if (initial) {
+      this.mode = 'home';
+      document.body.classList.remove('is-flying');
+      this.hud.showHomeOverlay();
+    } else {
+      this.mode = 'menu';
+      document.body.classList.remove('is-flying');
+      this.hud.showDeployOverlay('start', 0, false);
       this.sound.unlock();
     }
   }
@@ -377,7 +479,7 @@ export class GameEngine {
   }
 
   _deployNaval(unit) {
-    if (this.matchEnded) return;
+    if (this.gameMode === 'free' || this.matchEnded) return;
     if (this.mode === 'respawn' && this.player.respawnTimer > 0) return;
     this.sound.unlock();
     const type = unit.startsWith('destroyer') ? 'destroyer' : unit;
@@ -390,6 +492,7 @@ export class GameEngine {
     if (this.playerShip && this.playerShip !== ship) this._releaseShip();
     if (this.player.alive) this.player.hideForMenu();
     ship.isPlayer = true;
+    ship.playerName = this.playerName;
     ship.playerSeat = seat;
     // Start moving smoothly if boarding a stationary ship so you jump straight into the action
     ship.throttleSet = ship.speed < 6 ? 0.65 : THREE.MathUtils.clamp(ship.controls.throttle, 0.25, 1);
@@ -517,7 +620,7 @@ export class GameEngine {
   }
 
   _openDeployMenu() {
-    if (this.matchEnded) return;
+    if (this.matchEnded || this.mode === 'home') return;
     if (this.mode === 'naval') {
       this.mode = 'menu';
       document.body.classList.remove('is-flying');
@@ -537,6 +640,7 @@ export class GameEngine {
       document.body.classList.remove('is-flying');
       this.mouseDownLeft = false;
       this.mouseDownRight = false;
+      this.hud.setMenuView(this.gameMode === 'free' ? 'plane' : 'picker');
       this.hud.showDeployOverlay('pause', 0, this.world.canForwardSpawn(TEAM.BLUE));
     } else if (this.mode === 'menu' && this.player.alive) {
       this._deployPlayer(this.hud.selectedClassId, this.hud.selectedSpawnMode);
@@ -557,6 +661,23 @@ export class GameEngine {
     });
 
     window.addEventListener('keydown', (e) => {
+      // Allow typing freely inside the Home nickname input without firing game hotkeys
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
+        if (e.code === 'Enter' && this.mode === 'home') {
+          e.preventDefault();
+          this._startFromHome(this.hud.selectedGameMode);
+        }
+        return;
+      }
+
+      if (this.mode === 'home') {
+        if (e.code === 'Enter') {
+          e.preventDefault();
+          this._startFromHome(this.hud.selectedGameMode);
+        }
+        return;
+      }
+
       if (e.code === 'Tab') {
         e.preventDefault();
         this.scoreboardOpen = true;
@@ -863,12 +984,12 @@ export class GameEngine {
   }
 
   _drainTickets(teamId, amount) {
-    if (this.matchEnded || (teamId !== TEAM.BLUE && teamId !== TEAM.RED)) return;
+    if (this.gameMode === 'free' || this.matchEnded || (teamId !== TEAM.BLUE && teamId !== TEAM.RED)) return;
     this.tickets[teamId] = Math.max(0, this.tickets[teamId] - amount);
   }
 
   _finishMatch(winnerTeam, reason = 'tickets') {
-    if (this.matchEnded) return;
+    if (this.gameMode === 'free' || this.matchEnded) return;
     this.matchEnded = true;
     this.winReason = reason;
     this.mode = 'ended';
@@ -1030,10 +1151,16 @@ export class GameEngine {
 
   _handleStructureDamage(attacker, base, damage) {
     const prevOwner = base.owner;
+    const prevHp = base.turretHp;
     const destroyed = base.damageTurret(damage, this.effects);
-    if (attacker && attacker.isPlayer) {
+    const actualDmg = Math.max(0, prevHp - base.turretHp);
+    if (attacker && attacker.isPlayer && (destroyed || actualDmg > 0)) {
       this.hud.triggerHitmarker(destroyed);
-      this.sound.playHit(destroyed, 1);
+      this.sound.playHit(destroyed, 1, {
+        targetType: 'turret',
+        damage: actualDmg || damage,
+        hpRatio: base.turretMaxHp > 0 ? base.turretHp / base.turretMaxHp : 0
+      });
     }
     if (destroyed) {
       const listenerPos = this.player.alive ? this.player.position : this.camPos;
@@ -1077,9 +1204,11 @@ export class GameEngine {
   _handleDamage(attacker, victim, damage, hitPos, ignoreArmor = false) {
     const now = performance.now() * 0.001;
     const respawnDelay = this.finalPhase ? WORLD.FINAL_PHASE_RESPAWN_TIME : WORLD.RESPAWN_TIME;
+    const prevHp = victim.hp;
     const destroyed = victim.takeDamage(damage, attacker, now, respawnDelay, ignoreArmor);
+    const actualDmg = Math.max(0, prevHp - victim.hp);
 
-    if (attacker && attacker.isPlayer) {
+    if (attacker && attacker.isPlayer && (destroyed || actualDmg > 0)) {
       if (destroyed) {
         if (now - this.lastPlayerKillTime < 9.0) {
           this.playerKillStreak += 1;
@@ -1088,8 +1217,18 @@ export class GameEngine {
         }
         this.lastPlayerKillTime = now;
       }
+      const targetType = victim.isShip
+        ? victim.type === 'destroyer'
+          ? 'destroyer'
+          : 'ship'
+        : 'aircraft';
+      const maxHp = victim.maxHp || victim.def?.hp || 100;
       this.hud.triggerHitmarker(destroyed);
-      this.sound.playHit(destroyed, this.playerKillStreak);
+      this.sound.playHit(destroyed, this.playerKillStreak, {
+        targetType,
+        damage: actualDmg || damage,
+        hpRatio: maxHp > 0 ? victim.hp / maxHp : 0
+      });
     }
 
     if (victim.isPlayer) {
@@ -1127,6 +1266,9 @@ export class GameEngine {
         this.player.kills = this.playerStats.kills;
       } else {
         attacker.kills += 1;
+      }
+      if (this.gameMode === 'free' && (attacker.team === TEAM.BLUE || attacker.team === TEAM.RED)) {
+        this.freeKills[attacker.team] += 1;
       }
       if (!this.matchEnded) this._drainTickets(victim.team, victim.def.tickets);
       if (attacker.isPlayer) {
@@ -1185,6 +1327,9 @@ export class GameEngine {
       } else {
         attacker.kills += 1;
       }
+      if (this.gameMode === 'free' && (attacker.team === TEAM.BLUE || attacker.team === TEAM.RED)) {
+        this.freeKills[attacker.team] += 1;
+      }
       if (!this.matchEnded && !attacker.isTurret) {
         this._drainTickets(victim.team, WORLD.KILL_TICKET_LOSS);
       }
@@ -1216,7 +1361,7 @@ export class GameEngine {
       }
 
       // Air superiority capture impulse: shooting down an enemy near a base pushes capture!
-      if (!this.matchEnded && !attacker.isTurret) {
+      if (this.gameMode !== 'free' && !this.matchEnded && !attacker.isTurret) {
         const maxR2 = WORLD.BASE_KILL_CAPTURE_RADIUS * WORLD.BASE_KILL_CAPTURE_RADIUS;
         let nearestBase = null;
         let bestDistSq = maxR2;
@@ -1258,6 +1403,7 @@ export class GameEngine {
       document.body.classList.remove('is-flying');
       this.mouseDownLeft = false;
       this.mouseDownRight = false;
+      this.hud.setMenuView(this.gameMode === 'free' ? 'plane' : 'picker');
       this.hud.showDeployOverlay('respawn', victim.respawnTimer, this.world.canForwardSpawn(TEAM.BLUE));
     }
   }
@@ -1500,7 +1646,7 @@ export class GameEngine {
     for (const a of this.aircraft) {
       if (!a.alive) {
         if (!a.isPlayer && a.respawnTimer <= 0 && !this.matchEnded) {
-          const useForward = this.world.canForwardSpawn(a.team) && Math.random() < 0.45;
+          const useForward = this.gameMode !== 'free' && this.world.canForwardSpawn(a.team) && Math.random() < 0.45;
           a.spawn(this.world, useForward ? 'baseB' : 'carrier');
         } else if (a.respawnTimer > 0) {
           a.respawnTimer = Math.max(0, a.respawnTimer - dt);
@@ -1566,7 +1712,7 @@ export class GameEngine {
                 nowSec - this.lastPlayerKillTime < 9.0 ? this.playerKillStreak + 1 : 1;
               this.lastPlayerKillTime = nowSec;
               this.hud.triggerHitmarker(true);
-              this.sound.playHit(true, this.playerKillStreak);
+              this.sound.playHit(true, this.playerKillStreak, { targetType: 'aircraft', hpRatio: 0 });
             }
             this._handleAircraftDestroyed(plane, credit);
           }
@@ -1666,7 +1812,7 @@ export class GameEngine {
       this.naval.ships
     );
 
-    if (!this.matchEnded) {
+    if (!this.matchEnded && this.gameMode !== 'free') {
       let blueBases = 0;
       let redBases = 0;
       for (const b of this.world.bases) {
@@ -1794,6 +1940,7 @@ export class GameEngine {
     this.player.aimAssist = this.leadAssistActive && this.mode === 'flying';
     this.hud.update(dt, {
       tickets: this.tickets,
+      freeKills: this.freeKills,
       bleedingTeam: this.bleedingTeam,
       dominationTeam: this.dominationTeam,
       dominationTimer: this.dominationTimer,

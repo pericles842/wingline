@@ -184,14 +184,24 @@ export class BotAI {
       // Free roam: cruise between objectives at the pilot's own altitude, looking for fights
       st.patrolTimer -= dt;
       if (!st.patrolPoint || st.patrolTimer <= 0 || bot.position.distanceTo(st.patrolPoint) < 90) {
-        const b1 = world.bases[Math.floor(Math.random() * world.bases.length)];
-        const b2 = world.bases[Math.floor(Math.random() * world.bases.length)];
-        const t = Math.random();
-        st.patrolPoint = (st.patrolPoint || new THREE.Vector3()).set(
-          b1.position.x + (b2.position.x - b1.position.x) * t + (Math.random() - 0.5) * 260,
-          st.cruiseAlt + (Math.random() - 0.5) * 60,
-          b1.position.z + (b2.position.z - b1.position.z) * t + (Math.random() - 0.5) * 260
-        );
+        if (world.freeMode) {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 110 + Math.random() * 340;
+          st.patrolPoint = (st.patrolPoint || new THREE.Vector3()).set(
+            Math.cos(ang) * rad,
+            st.cruiseAlt + (Math.random() - 0.5) * 60,
+            Math.sin(ang) * rad
+          );
+        } else {
+          const b1 = world.bases[Math.floor(Math.random() * world.bases.length)];
+          const b2 = world.bases[Math.floor(Math.random() * world.bases.length)];
+          const t = Math.random();
+          st.patrolPoint = (st.patrolPoint || new THREE.Vector3()).set(
+            b1.position.x + (b2.position.x - b1.position.x) * t + (Math.random() - 0.5) * 260,
+            st.cruiseAlt + (Math.random() - 0.5) * 60,
+            b1.position.z + (b2.position.z - b1.position.z) * t + (Math.random() - 0.5) * 260
+          );
+        }
         st.patrolTimer = 9 + Math.random() * 8;
       }
       _desiredPos.copy(st.patrolPoint);
@@ -423,6 +433,21 @@ export class BotAI {
     const st = bot.aiState;
     const team = bot.team;
     const hpRatio = bot.hp / bot.maxHp;
+
+    // Free Mode (10v10 pure open-sky dogfight, no islands/bases/ships): hunt enemy planes directly
+    if (world?.freeMode) {
+      st.objectiveBase = null;
+      const target = this._findNearestEnemy(bot, aircraftList, 780);
+      if (target) {
+        st.mode = 'DOGFIGHT';
+        st.target = target;
+      } else {
+        if (st.mode !== 'PATROL') st.patrolPoint = null;
+        st.mode = 'PATROL';
+        st.target = null;
+      }
+      return;
+    }
 
     // 0. Urgent Total Domination Defense: if enemy holds all bases, rush nearest base to cancel 15s loss!
     if (dominationTeam !== TEAM.NEUTRAL && dominationTeam !== team) {

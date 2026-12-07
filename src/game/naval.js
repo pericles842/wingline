@@ -576,7 +576,7 @@ export class Ship {
   }
 
   get callsign() {
-    return this.isPlayer ? 'TÚ' : this.baseCallsign;
+    return this.isPlayer ? this.playerName || 'TÚ' : this.baseCallsign;
   }
 
   _build(scene) {
@@ -951,6 +951,28 @@ export class NavalForces {
     }
   }
 
+  setFreeMode(on, world = null) {
+    this.freeMode = !!on;
+    if (this.freeMode) {
+      for (const s of this.ships) {
+        s.isPlayer = false;
+        s.playerSeat = null;
+        s.hideNow();
+        s.respawnTimer = 0;
+      }
+      for (const t of this.torpedoes) {
+        t.active = false;
+        t.mesh.visible = false;
+      }
+      for (const c of this.charges) {
+        c.active = false;
+        c.mesh.visible = false;
+      }
+    } else if (world) {
+      this.reset(world);
+    }
+  }
+
   // The first alive ship of this type that the player can board (prefers the current one)
   pickShipForPlayer(team, type, current = null) {
     if (current && current.alive && current.type === type && current.team === team) return current;
@@ -978,6 +1000,7 @@ export class NavalForces {
   }
 
   update(dt, ctx) {
+    if (this.freeMode) return;
     const { world, aircraft, onDamage, sound, listenerPos, onNavalRecoil } = ctx;
     this.time += dt;
     this._aircraftRef = aircraft;

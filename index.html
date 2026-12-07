@@ -7,7 +7,7 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%231c7ed6'/%3E%3Cpath d='M16 5l4 10 8 4v3l-8-2-1 6 3 2v2l-6-1-6 1v-2l3-2-1-6-8 2v-3l8-4z' fill='%23fff'/%3E%3C/svg%3E"
     />
-    <title>Wingline — 10 vs 10</title>
+    <title>Wingline</title>
   </head>
   <body>
     <div id="app">
@@ -45,6 +45,8 @@
             <div class="base-meter"><div class="base-meter-fill"></div></div>
           </div>
         </div>
+
+        <div id="free-mode-pill" class="free-mode-pill hidden">MODO LIBRE · BAJAS</div>
 
         <div class="team-score red">
           <div class="score-track"><div id="bar-red" class="score-fill red"></div></div>
@@ -174,8 +176,121 @@
       <div class="hud-glass hud-glass-map"></div>
       <div id="hud-glass-ship" class="hud-glass hidden"></div>
 
-      <!-- Clean Left-Aligned Floating Menu over Live 3D Sky -->
-      <div id="deploy-overlay" class="deploy-overlay">
+      <!-- .io-Style Home Screen over Live 3D Sky & Ocean -->
+      <div id="home-overlay" class="home-overlay">
+        <div class="home-shell">
+          <!-- Left Ad Sidebar (160x600 / responsive) -->
+          <aside id="ad-slot-left" class="home-ad-slot" aria-label="Espacio publicitario izquierdo">
+            <span class="ad-slot-tag">PUBLICIDAD</span>
+            <div id="ad-left-container" class="ad-slot-box">
+              <span class="ad-slot-size">160 × 600</span>
+            </div>
+          </aside>
+
+          <!-- Center Play Card + Changelog -->
+          <main class="home-center">
+            <div class="home-brand">
+              <div class="menu-header-line home-brand-line">
+                <span class="hair-dot"></span>
+                <span class="hair-rule"></span>
+                <span class="home-kicker">COMBATE VOXEL EN VIVO</span>
+                <span class="hair-rule"></span>
+                <span class="hair-dot"></span>
+              </div>
+              <h1 class="home-title">WINGLINE</h1>
+              <div class="home-subtitle">
+                <span>AIRE Y MAR</span>
+                <span class="home-sep">·</span>
+                <span id="home-theme-badge">AMBIENTE: DÍA</span>
+              </div>
+            </div>
+
+            <section class="home-card">
+              <!-- Nickname Input -->
+              <div class="home-field">
+                <label for="input-player-name" class="selector-kicker">NOMBRE DE PILOTO</label>
+                <div class="home-nick-row">
+                  <input
+                    id="input-player-name"
+                    class="home-nick-input"
+                    type="text"
+                    maxlength="16"
+                    placeholder="Escribe tu apodo..."
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+              </div>
+
+              <!-- Game Mode Selector (Free vs Conquest) -->
+              <div class="home-field">
+                <span class="selector-kicker">MODO DE JUEGO</span>
+                <div class="home-mode-grid">
+                  <button type="button" class="home-mode-btn active" data-mode="free">
+                    <div class="home-mode-head">
+                      <span class="home-mode-name">MODO LIBRE</span>
+                      <span class="home-mode-tag">RÁPIDO</span>
+                    </div>
+                    <span class="home-mode-desc">Combate aéreo 10 vs 10 · sin bases ni barcos, con islitas decorativas</span>
+                  </button>
+                  <button type="button" class="home-mode-btn" data-mode="conquest">
+                    <div class="home-mode-head">
+                      <span class="home-mode-name">CONQUISTA</span>
+                      <span class="home-mode-tag">AIRE Y MAR</span>
+                    </div>
+                    <span class="home-mode-desc">4 bases (A–D), portaaviones, destructores, barcos y submarinos</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Primary Play CTA -->
+              <button id="btn-home-play" type="button" class="cta-btn home-play-btn">
+                <span class="cta-corner tl"></span>
+                <span class="cta-corner br"></span>
+                <span id="btn-home-play-label">JUGAR</span>
+              </button>
+            </section>
+
+            <!-- Patch Notes / Fixes Box (classic .io style) -->
+            <section class="home-changelog" aria-label="Cambios y correcciones">
+              <div class="home-changelog-head">
+                <span class="selector-kicker">NOVEDADES Y FIXES</span>
+                <span class="home-version">v0.4</span>
+              </div>
+              <ul class="home-changelog-list">
+                <li><b>Inicio y 2 modos:</b> nuevo menú rápido con apodo, <b>Modo Libre</b> (combate aéreo 10v10 con islitas decorativas) y <b>Conquista</b> (aire + mar).</li>
+                <li><b>Sonido BF1:</b> impactos físicos ("thk/tck") y confirmación de baja metálica estilo Battlefield 1 ("ka-ching").</li>
+                <li><b>Ambientes en vivo:</b> cada partida sortea Día, Otoño al atardecer o Noche con luces dinámicas en explosiones y fogonazos.</li>
+                <li><b>Puntería al cursor:</b> balas con herencia de velocidad del avión, convergencia real sin paralaje y cono de 45°.</li>
+                <li><b>Looping 360° y FPS:</b> F en el Caza realiza un looping vertical completo; HUD sin shadowBlur y costa precalculada a 60 FPS.</li>
+              </ul>
+            </section>
+          </main>
+
+          <!-- Right Ad Sidebar (160x600 / responsive) -->
+          <aside id="ad-slot-right" class="home-ad-slot" aria-label="Espacio publicitario derecho">
+            <span class="ad-slot-tag">PUBLICIDAD</span>
+            <div id="ad-right-container" class="ad-slot-box">
+              <span class="ad-slot-size">160 × 600</span>
+            </div>
+          </aside>
+        </div>
+
+        <div class="menu-footer-keys home-footer-keys">
+          <span><b>RATÓN</b> APUNTAR</span>
+          <span><b>CLIC</b> DISPARAR</span>
+          <span><b>CLIC DER.</b> ESPECIAL</span>
+          <span><b>F</b> HABILIDAD</span>
+          <span><b>W / S</b> VELOCIDAD</span>
+          <span><b>Q / E</b> TONEL</span>
+          <span><b>SHIFT</b> IMPULSO</span>
+          <span><b>TAB</b> MARCADOR</span>
+          <span><b>ESC</b> MENÚ</span>
+        </div>
+      </div>
+
+      <!-- Clean Left-Aligned Floating Menu over Live 3D Sky (In-match Pause / Respawn / Conquest Picker) -->
+      <div id="deploy-overlay" class="deploy-overlay hidden">
         <div class="menu-rail">
           <div class="menu-header-line">
             <span class="hair-dot"></span>
@@ -220,10 +335,14 @@
               <span class="unit-sub">Cazador antibuque · torpedos + salva doble · vulnerable a cargas</span>
               <span class="unit-slot" data-slot="sub">2 / EQUIPO</span>
             </button>
+            <button type="button" id="btn-go-home" class="unit-back">‹ VOLVER AL INICIO</button>
           </div>
 
           <div id="plane-config" class="plane-config">
-          <button type="button" id="btn-unit-back" class="unit-back">‹ CAMBIAR UNIDAD</button>
+          <div class="plane-config-nav">
+            <button type="button" id="btn-unit-back" class="unit-back">‹ CAMBIAR UNIDAD</button>
+            <button type="button" id="btn-go-home-plane" class="unit-back">INICIO</button>
+          </div>
 
           <!-- Aircraft Class Selector (< CAZA >) -->
           <div class="selector-block">
@@ -250,12 +369,12 @@
             <div id="class-dots" class="class-dots"></div>
           </div>
 
-          <div class="menu-divider">
+          <div id="spawn-divider" class="menu-divider">
             <span class="hair-dot"></span><span class="hair-rule"></span><span class="hair-dot"></span>
           </div>
 
           <!-- Spawn Location Selector (< PORTAAVIONES / BASE B >) -->
-          <div class="selector-block compact">
+          <div id="spawn-selector-block" class="selector-block compact">
             <div class="selector-row">
               <button type="button" id="btn-spawn-prev" class="nav-sq" aria-label="Punto anterior">‹</button>
               <div class="selector-center">
@@ -341,11 +460,14 @@
           <h2 id="end-title">Victoria Azul</h2>
           <div id="end-scoreline" class="end-scoreline">180 — 0</div>
           <div id="end-stats" class="end-stats"></div>
-          <button id="btn-restart" class="cta-btn">
-            <span class="cta-corner tl"></span>
-            <span class="cta-corner br"></span>
-            <span>NUEVA PARTIDA</span>
-          </button>
+          <div class="end-actions">
+            <button id="btn-restart" class="cta-btn">
+              <span class="cta-corner tl"></span>
+              <span class="cta-corner br"></span>
+              <span>NUEVA PARTIDA</span>
+            </button>
+            <button id="btn-end-home" type="button" class="unit-back end-home-btn">‹ VOLVER AL INICIO</button>
+          </div>
         </div>
       </div>
     </div>

@@ -14,6 +14,9 @@ export class HUD {
     this.canvas = document.getElementById('hud-canvas');
     this.ctx = this.canvas.getContext('2d');
 
+    this.elTopBar = document.getElementById('top-bar');
+    this.elBaseBadgesWrap = document.getElementById('base-badges');
+    this.elFreeModePill = document.getElementById('free-mode-pill');
     this.elScoreBlue = document.getElementById('score-blue');
     this.elScoreRed = document.getElementById('score-red');
     this.elBarBlue = document.getElementById('bar-blue');
@@ -90,6 +93,17 @@ export class HUD {
     this.elEndStats = document.getElementById('end-stats');
 
     this.elHudFps = document.getElementById('hud-fps');
+    this.elHomeOverlay = document.getElementById('home-overlay');
+    this.elHomeThemeBadge = document.getElementById('home-theme-badge');
+    this.elInputPlayerName = document.getElementById('input-player-name');
+    this.elBtnHomePlay = document.getElementById('btn-home-play');
+    this.elBtnHomePlayLabel = document.getElementById('btn-home-play-label');
+    this.homeModeButtons = Array.from(document.querySelectorAll('.home-mode-btn'));
+    this.elBtnGoHome = document.getElementById('btn-go-home');
+    this.elBtnGoHomePlane = document.getElementById('btn-go-home-plane');
+    this.elBtnEndHome = document.getElementById('btn-end-home');
+    this.elSpawnDivider = document.getElementById('spawn-divider');
+    this.elSpawnBlock = document.getElementById('spawn-selector-block');
     this.elBtnSettings = document.getElementById('btn-settings');
     this.elSettingsPopover = document.getElementById('settings-popover');
     this.elInputSens = document.getElementById('input-sens');
@@ -102,6 +116,8 @@ export class HUD {
     this.radarWideZoom = false;
 
     this.selectedClassId = 'caza';
+    this.selectedGameMode = 'free';
+    this.freeMode = true;
     this.selectedSpawnMode = 'carrier';
     this.canForwardSpawnNow = false;
     this.thumbs = {};
@@ -119,7 +135,7 @@ export class HUD {
     this.elBtnUnitBack = document.getElementById('btn-unit-back');
     this.elKeysPlane = document.getElementById('menu-keys-plane');
     this.elKeysNaval = document.getElementById('menu-keys-naval');
-    this.unitButtons = Array.from(document.querySelectorAll('.unit-btn'));
+    this.unitButtons = Array.from(document.querySelectorAll('.unit-btn[data-unit]'));
     this.seatButtons = Array.from(document.querySelectorAll('.seat-btn'));
     this.elSeatRow = document.getElementById('seat-row');
     this.menuView = 'picker';
@@ -602,6 +618,21 @@ export class HUD {
       const muted = this.callbacks.onToggleMute();
       this.setMuteLabel(muted);
     });
+    for (const btn of this.homeModeButtons) {
+      btn.addEventListener('click', () => {
+        this.setGameMode(btn.dataset.mode);
+        this.callbacks.onSelectGameMode?.(btn.dataset.mode);
+      });
+    }
+    this.elInputPlayerName?.addEventListener('input', () => {
+      this.callbacks.onPlayerNameChange?.(this.elInputPlayerName.value);
+    });
+    this.elBtnHomePlay?.addEventListener('click', () => {
+      this.callbacks.onHomePlay?.(this.selectedGameMode);
+    });
+    this.elBtnGoHome?.addEventListener('click', () => this.callbacks.onGoHome?.());
+    this.elBtnGoHomePlane?.addEventListener('click', () => this.callbacks.onGoHome?.());
+    this.elBtnEndHome?.addEventListener('click', () => this.callbacks.onGoHome?.());
     this.elBtnMenu.addEventListener('click', () => {
       this.elSettingsPopover?.classList.add('hidden');
       this.callbacks.onOpenDeployMenu();
@@ -631,6 +662,52 @@ export class HUD {
 
   setMuteLabel(muted) {
     if (this.elBtnMute) this.elBtnMute.textContent = muted ? 'Off' : 'On';
+  }
+
+  setPlayerNameInput(name) {
+    if (this.elInputPlayerName && this.elInputPlayerName.value !== name) {
+      this.elInputPlayerName.value = name;
+    }
+  }
+
+  setHomeThemeLabel(label) {
+    if (this.elHomeThemeBadge) this.elHomeThemeBadge.textContent = `AMBIENTE: ${label}`;
+  }
+
+  setGameMode(mode) {
+    this.selectedGameMode = mode === 'conquest' ? 'conquest' : 'free';
+    this.freeMode = this.selectedGameMode === 'free';
+    this.elBaseBadgesWrap?.classList.toggle('hidden', this.freeMode);
+    this.elFreeModePill?.classList.toggle('hidden', !this.freeMode);
+    this.elSpawnDivider?.classList.toggle('hidden', this.freeMode);
+    this.elSpawnBlock?.classList.toggle('hidden', this.freeMode);
+    this.elBtnUnitBack?.classList.toggle('hidden', this.freeMode);
+    if (this.freeMode) {
+      this.elZoneBanner?.classList.add('hidden');
+      this.elZoneSub?.classList.add('hidden');
+      this.elMatchAlert?.classList.add('hidden');
+    }
+    for (const btn of this.homeModeButtons) {
+      btn.classList.toggle('active', btn.dataset.mode === this.selectedGameMode);
+    }
+    if (this.elBtnHomePlayLabel) {
+      this.elBtnHomePlayLabel.textContent = 'JUGAR';
+    }
+  }
+
+  showHomeOverlay() {
+    this.elHomeOverlay?.classList.remove('hidden');
+    this.elDeployOverlay.classList.add('hidden');
+    this.elEndOverlay.classList.add('hidden');
+    this.elFlightPanel.classList.add('hidden');
+    this.elRadarFrame.classList.add('hidden');
+    this.elZoneBanner.classList.add('hidden');
+    this.elTopBar?.classList.add('hidden');
+  }
+
+  hideHomeOverlay() {
+    this.elHomeOverlay?.classList.add('hidden');
+    this.elTopBar?.classList.remove('hidden');
   }
 
   // Ring gauges repaint only when the fill changes by >= 1% (avoids a CSS repaint every frame)
@@ -691,6 +768,8 @@ export class HUD {
   }
 
   showDeployOverlay(mode = 'start', countdown = 0, canForwardSpawn = false) {
+    this.elHomeOverlay?.classList.add('hidden');
+    this.elTopBar?.classList.remove('hidden');
     this.elDeployOverlay.classList.remove('hidden');
     this.elFlightPanel.classList.add('hidden');
     this.elRadarFrame.classList.add('hidden');
@@ -996,15 +1075,27 @@ export class HUD {
       }
     }
 
-    // Update top Conquest ticket bar (START_TICKETS -> 0)
-    const tB = Math.max(0, Math.ceil(tickets[TEAM.BLUE]));
-    const tR = Math.max(0, Math.ceil(tickets[TEAM.RED]));
-    this.elScoreBlue.textContent = tB;
-    this.elScoreRed.textContent = tR;
-    this.elBarBlue.style.width = `${(tB / WORLD.START_TICKETS) * 100}%`;
-    this.elBarRed.style.width = `${(tR / WORLD.START_TICKETS) * 100}%`;
-    this.elBleedBlue?.classList.toggle('hidden', bleedingTeam !== TEAM.BLUE);
-    this.elBleedRed?.classList.toggle('hidden', bleedingTeam !== TEAM.RED);
+    // Update top bar: Free Mode shows team kills; Conquest shows remaining tickets
+    if (world.freeMode && state.freeKills) {
+      const kB = state.freeKills[TEAM.BLUE] || 0;
+      const kR = state.freeKills[TEAM.RED] || 0;
+      const maxK = Math.max(20, kB, kR);
+      this.elScoreBlue.textContent = kB;
+      this.elScoreRed.textContent = kR;
+      this.elBarBlue.style.width = `${(kB / maxK) * 100}%`;
+      this.elBarRed.style.width = `${(kR / maxK) * 100}%`;
+      this.elBleedBlue?.classList.add('hidden');
+      this.elBleedRed?.classList.add('hidden');
+    } else {
+      const tB = Math.max(0, Math.ceil(tickets[TEAM.BLUE]));
+      const tR = Math.max(0, Math.ceil(tickets[TEAM.RED]));
+      this.elScoreBlue.textContent = tB;
+      this.elScoreRed.textContent = tR;
+      this.elBarBlue.style.width = `${(tB / WORLD.START_TICKETS) * 100}%`;
+      this.elBarRed.style.width = `${(tR / WORLD.START_TICKETS) * 100}%`;
+      this.elBleedBlue?.classList.toggle('hidden', bleedingTeam !== TEAM.BLUE);
+      this.elBleedRed?.classList.toggle('hidden', bleedingTeam !== TEAM.RED);
+    }
 
     // Match tension status pill (15s Total Domination or Final Phase)
     if (this.elMatchAlert) {
@@ -1447,6 +1538,7 @@ export class HUD {
   }
 
   _drawBaseMarkers(ctx, world, player, camera) {
+    if (world?.freeMode) return;
     const pad = 42;
     for (const b of world.bases) {
       _tmpWorld.copy(b.beaconPos);
@@ -2272,11 +2364,12 @@ export class HUD {
     };
 
     // 1. Subtle island terrain silhouettes so boats & planes read geography instantly!
-    if (world.colliders) {
+    const radarCols = world.freeMode ? world.freeColliders : world.colliders;
+    if (radarCols) {
       ctx.fillStyle = 'rgba(226, 212, 174, 0.2)';
       ctx.strokeStyle = 'rgba(247, 225, 160, 0.28)';
       ctx.lineWidth = 1;
-      for (const col of world.colliders) {
+      for (const col of radarCols) {
         if (col.r < 18) continue; // skip tiny rocks/buildings; draw actual island footprints
         const pt = toRadar(col.x, col.z);
         const rad = col.r * scale;
@@ -2319,7 +2412,7 @@ export class HUD {
     }
 
     // 4. Draw Aircraft Carriers on radar (Home + Capturable Fleet Carriers)
-    for (const c of world.carriers || []) {
+    if (!world.freeMode) for (const c of world.carriers || []) {
       const isOwn = c.owner === player.team;
       const isNeutral = c.owner === TEAM.NEUTRAL;
       const isEnemyHome = !c.capturable && !isOwn;
@@ -2340,7 +2433,7 @@ export class HUD {
     }
 
     // 5. Draw capture bases A-D with live capture progress arc
-    for (const b of world.bases) {
+    if (!world.freeMode) for (const b of world.bases) {
       const pt = toRadar(b.position.x, b.position.z);
       const bx = Math.max(-r + 11, Math.min(r - 11, pt.x));
       const by = Math.max(-r + 11, Math.min(r - 11, pt.y));

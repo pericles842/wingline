@@ -900,6 +900,17 @@ export class Aircraft {
       }
     }
 
+    // In Free Mode (no carriers), gently auto-refill special ordnance so planes can use missiles/bombs/sonar
+    if (world?.freeMode && def.ordnance && this.ordnance < def.ordnance.count) {
+      this._freeOrdnanceTimer = (this._freeOrdnanceTimer || 0) + dt;
+      if (this._freeOrdnanceTimer >= 5.0) {
+        this._freeOrdnanceTimer = 0;
+        this.ordnance = Math.min(def.ordnance.count, this.ordnance + 1);
+      }
+    } else {
+      this._freeOrdnanceTimer = 0;
+    }
+
     // Automated Dorsal Tail Gunner for Artillado (defends rear hemisphere against chasing enemies!)
     if (def.tailGunner && this.tailGunCooldown <= 0 && this.empTimer <= 0) {
       const tg = def.tailGunner;
