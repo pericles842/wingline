@@ -176,3 +176,10 @@ export const THEMES = {
     }
   }
 };
+
+// Community funding & donation destinations (fill in values to activate direct links / 1-click copy)
+export const DONATE_METHODS = {
+  kofiUrl: '',    // e.g. 'https://ko-fi.com/coffeecode'
+  binanceId: '',  // e.g. '123456789'
+  zinliValue: ''  // e.g. 'correo@ejemplo.com' or Zinli payment link
+};

@@ -683,6 +683,13 @@ export class GameEngine {
       }
 
       if (this.mode === 'home') {
+        if (this.hud.isFundingModalOpen()) {
+          if (e.code === 'Escape') {
+            e.preventDefault();
+            this.hud.closeFundingModal();
+          }
+          return;
+        }
         if (e.code === 'Enter') {
           e.preventDefault();
           this._startFromHome(this.hud.selectedGameMode);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AIRCRAFT_CLASSES, CLASS_ORDER } from './classes.js';
-import { TEAM, TEAM_META, WORLD } from './constants.js';
+import { TEAM, TEAM_META, WORLD, DONATE_METHODS } from './constants.js';
 import { renderAircraftThumbnails } from './voxelBuilder.js';
 
 const _proj = new THREE.Vector3();
@@ -101,6 +101,20 @@ export class HUD {
     this.elInputPlayerName = document.getElementById('input-player-name');
     this.elBtnHomePlay = document.getElementById('btn-home-play');
     this.elBtnHomePlayLabel = document.getElementById('btn-home-play-label');
+    this.elBtnHomeDonate = document.getElementById('btn-home-donate');
+    this.elBtnHomeFunding = document.getElementById('btn-home-funding');
+    this.elFundingModal = document.getElementById('funding-modal');
+    this.elBtnFundingClose = document.getElementById('btn-funding-close');
+    this.elBtnFundingToDonate = document.getElementById('btn-funding-to-donate');
+    this.fundingTabs = Array.from(document.querySelectorAll('.funding-tab'));
+    this.elFundingPanePlan = document.getElementById('funding-pane-plan');
+    this.elFundingPaneDonate = document.getElementById('funding-pane-donate');
+    this.elDonateKofiSub = document.getElementById('donate-kofi-sub');
+    this.elDonateKofiAction = document.getElementById('donate-kofi-action');
+    this.elDonateBinanceSub = document.getElementById('donate-binance-sub');
+    this.elDonateBinanceAction = document.getElementById('donate-binance-action');
+    this.elDonateZinliSub = document.getElementById('donate-zinli-sub');
+    this.elDonateZinliAction = document.getElementById('donate-zinli-action');
     this.homeModeButtons = Array.from(document.querySelectorAll('.home-mode-btn'));
     this.elBtnGoHome = document.getElementById('btn-go-home');
     this.elBtnGoHomePlane = document.getElementById('btn-go-home-plane');
@@ -150,6 +164,7 @@ export class HUD {
 
     this._buildClassCards();
     this._bindButtons();
+    this._initDonateMethods();
     this.setMenuView('picker');
     this.resize();
   }
@@ -651,6 +666,16 @@ export class HUD {
     this.elBtnHomePlay?.addEventListener('click', () => {
       this.callbacks.onHomePlay?.(this.selectedGameMode);
     });
+    this.elBtnHomeDonate?.addEventListener('click', () => this.openFundingModal('donate'));
+    this.elBtnHomeFunding?.addEventListener('click', () => this.openFundingModal('plan'));
+    this.elBtnFundingClose?.addEventListener('click', () => this.closeFundingModal());
+    this.elBtnFundingToDonate?.addEventListener('click', () => this.setFundingTab('donate'));
+    for (const tab of this.fundingTabs) {
+      tab.addEventListener('click', () => this.setFundingTab(tab.dataset.fundingTab));
+    }
+    this.elFundingModal?.addEventListener('click', (e) => {
+      if (e.target === this.elFundingModal) this.closeFundingModal();
+    });
     this.elBtnGoHome?.addEventListener('click', () => this.callbacks.onGoHome?.());
     this.elBtnGoHomePlane?.addEventListener('click', () => this.callbacks.onGoHome?.());
     this.elBtnEndHome?.addEventListener('click', () => this.callbacks.onGoHome?.());
@@ -737,8 +762,110 @@ export class HUD {
   }
 
   hideHomeOverlay() {
+    this.closeFundingModal();
     this.elHomeOverlay?.classList.add('hidden');
     this.elTopBar?.classList.remove('hidden');
+  }
+
+  isFundingModalOpen() {
+    return !!this.elFundingModal && !this.elFundingModal.classList.contains('hidden');
+  }
+
+  openFundingModal(tab = 'plan') {
+    this.setFundingTab(tab);
+    this.elFundingModal?.classList.remove('hidden');
+  }
+
+  closeFundingModal() {
+    this.elFundingModal?.classList.add('hidden');
+  }
+
+  setFundingTab(tab) {
+    const isDonate = tab === 'donate';
+    for (const btn of this.fundingTabs) {
+      btn.classList.toggle('active', btn.dataset.fundingTab === (isDonate ? 'donate' : 'plan'));
+    }
+    this.elFundingPanePlan?.classList.toggle('hidden', isDonate);
+    this.elFundingPaneDonate?.classList.toggle('hidden', !isDonate);
+  }
+
+  _initDonateMethods() {
+    const igUrl = 'https://www.instagram.com/coffeecode.ve/';
+    const makeLink = (href, label, secondary = false) => {
+      const a = document.createElement('a');
+      a.className = `donate-btn${secondary ? ' is-secondary' : ''}`;
+      a.href = href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = label;
+      return a;
+    };
+    const makeCopyBtn = (value, label = 'COPIAR') => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'donate-btn';
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        navigator.clipboard?.writeText(value).catch(() => {});
+        btn.textContent = '¡COPIADO!';
+        btn.classList.add('is-copied');
+        clearTimeout(btn._t);
+        btn._t = setTimeout(() => {
+          btn.textContent = label;
+          btn.classList.remove('is-copied');
+        }, 1800);
+      });
+      return btn;
+    };
+
+    // Ko-fi
+    if (this.elDonateKofiAction) {
+      this.elDonateKofiAction.innerHTML = '';
+      const kofiUrl = (DONATE_METHODS.kofiUrl || '').trim();
+      if (kofiUrl) {
+        this.elDonateKofiAction.appendChild(makeLink(kofiUrl, 'IR A KO-FI ›'));
+      } else {
+        const pill = document.createElement('span');
+        pill.className = 'donate-status-pill';
+        pill.textContent = 'PRÓXIMAMENTE';
+        this.elDonateKofiAction.appendChild(pill);
+      }
+    }
+
+    // Binance Pay
+    if (this.elDonateBinanceAction) {
+      this.elDonateBinanceAction.innerHTML = '';
+      const binanceId = (DONATE_METHODS.binanceId || '').trim();
+      if (binanceId) {
+        if (this.elDonateBinanceSub) {
+          this.elDonateBinanceSub.textContent = `ID: ${binanceId}`;
+          this.elDonateBinanceSub.classList.add('is-value');
+        }
+        this.elDonateBinanceAction.appendChild(makeCopyBtn(binanceId, 'COPIAR ID'));
+      } else {
+        this.elDonateBinanceAction.appendChild(makeLink(igUrl, 'SOLICITAR ID ›', true));
+      }
+    }
+
+    // Zinli
+    if (this.elDonateZinliAction) {
+      this.elDonateZinliAction.innerHTML = '';
+      const zinliVal = (DONATE_METHODS.zinliValue || '').trim();
+      if (zinliVal) {
+        const isUrl = /^https?:\/\//i.test(zinliVal);
+        if (isUrl) {
+          this.elDonateZinliAction.appendChild(makeLink(zinliVal, 'ABRIR ZINLI ›'));
+        } else {
+          if (this.elDonateZinliSub) {
+            this.elDonateZinliSub.textContent = zinliVal;
+            this.elDonateZinliSub.classList.add('is-value');
+          }
+          this.elDonateZinliAction.appendChild(makeCopyBtn(zinliVal, 'COPIAR'));
+        }
+      } else {
+        this.elDonateZinliAction.appendChild(makeLink(igUrl, 'SOLICITAR ›', true));
+      }
+    }
   }
 
   // Ring gauges repaint only when the fill changes by >= 1% (avoids a CSS repaint every frame)
