@@ -432,16 +432,27 @@ export class GameEngine {
 
     const gunner = s.type === 'destroyer' && s.playerSeat === 'gunner';
     if (!gunner) {
-      if (this.keys.has('KeyW')) s.throttleSet = Math.min(1, s.throttleSet + dt * 1.65);
-      if (this.keys.has('KeyS')) s.throttleSet = Math.max(-1, s.throttleSet - dt * 1.65);
+      const wDown = this.keys.has('KeyW');
+      const sDown = this.keys.has('KeyS');
+      const boostDown = s.type !== 'sub' && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
+      if (wDown) {
+        const rate = s.throttleSet < 0 ? 5.2 : 3.4;
+        s.throttleSet = Math.min(1, s.throttleSet + dt * rate);
+      } else if (sDown) {
+        const rate = s.throttleSet > 0 ? 5.2 : 3.4;
+        s.throttleSet = Math.max(-1, s.throttleSet - dt * rate);
+      }
+      if (boostDown && s.throttleSet < 0.85) {
+        s.throttleSet = Math.min(1, Math.max(0.45, s.throttleSet + dt * 4.5));
+      }
       if (this.keys.has('KeyX')) s.throttleSet = 0;
-      if (!this.keys.has('KeyW') && !this.keys.has('KeyS') && Math.abs(s.throttleSet) < 0.06) s.throttleSet = 0;
+      if (!wDown && !sDown && Math.abs(s.throttleSet) < 0.06) s.throttleSet = 0;
       c.throttle = s.throttleSet;
       let rudder = 0;
       if (this.keys.has('KeyA')) rudder += 1;
       if (this.keys.has('KeyD')) rudder -= 1;
       c.rudder = rudder;
-      c.boost = s.type !== 'sub' && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
+      c.boost = boostDown;
     } else {
       c.boost = false;
     }
@@ -1197,25 +1208,36 @@ export class GameEngine {
 
   _updateCamera(dt) {
     if (this.mode === 'naval' && this.playerShip && this.playerShip.alive) {
-      this.camRoll += (0 - this.camRoll) * Math.min(1, dt * 8);
+      const exp = (k) => 1 - Math.exp(-k * dt);
+      this.camRoll += (0 - this.camRoll) * exp(8);
       this.camera.up.set(0, 1, 0);
       const s = this.playerShip;
       const gunner = s.type === 'destroyer' && s.playerSeat === 'gunner';
-      const dist = gunner ? s.def.camDist * 0.56 : s.def.camDist;
+      const boostPull = s.boosting ? (s.type === 'boat' ? 4.5 : 3.5) : 0;
+      const dist = (gunner ? s.def.camDist * 0.56 : s.def.camDist) + boostPull;
       const height = gunner
         ? Math.max(8, s.def.camHeight * 0.82 - this.navalCamPitch * 10)
-        : Math.max(5, s.def.camHeight - this.navalCamPitch * 12);
+        : Math.max(5.5, s.def.camHeight - this.navalCamPitch * 11);
       const yawC = s.yaw + this.navalCamYaw;
       const fx = -Math.sin(yawC);
       const fz = -Math.cos(yawC);
-      _camDesiredPos.set(s.position.x - fx * dist, height, s.position.z - fz * dist);
-      this.camPos.lerp(_camDesiredPos, Math.min(1, dt * 7));
+      const rx = Math.cos(yawC);
+      const rz = -Math.sin(yawC);
+      const carveSide = gunner ? 0 : (s.rudderSmooth || 0) * (s.type === 'boat' ? 3.2 : 1.6);
+
+      // Anchor naval chase camera smoothly to ship position with exponential damping (no stutter!)
+      _camDesiredPos.set(
+        s.position.x - fx * dist - rx * carveSide,
+        height,
+        s.position.z - fz * dist - rz * carveSide
+      );
+      this.camPos.lerp(_camDesiredPos, exp(11.5));
       const lookY = gunner ? 16 + Math.sin(this.navalCamPitch) * 140 : 6 + Math.sin(this.navalCamPitch) * 48;
-      const lookDist = gunner ? 120 * Math.cos(this.navalCamPitch) : 85;
+      const lookDist = gunner ? 120 * Math.cos(this.navalCamPitch) : 90;
       _camTarget.set(s.position.x + fx * lookDist, lookY, s.position.z + fz * lookDist);
-      this.camLook.lerp(_camTarget, Math.min(1, dt * 8));
-      const targetFov = s.boosting ? 66 : 60;
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 5);
+      this.camLook.lerp(_camTarget, exp(13));
+      const targetFov = s.boosting ? 68 : 60;
+      this.camera.fov += (targetFov - this.camera.fov) * exp(6);
       this.camera.updateProjectionMatrix();
       this.camera.position.copy(this.camPos);
       if (this.shakeTime > 0) {

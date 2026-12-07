@@ -1291,12 +1291,17 @@ class CaptureBase {
 
     if (target) {
       const dist = Math.sqrt(bestDistSq);
-      const aaSpeed = 460;
-      const lead = target.position.clone().addScaledVector(target.velocity, (dist / aaSpeed) * 0.72);
+      const aaSpeed = 420;
+      const lead = target.position.clone().addScaledVector(target.velocity, (dist / aaSpeed) * 0.55);
       const dir = lead.sub(this.turretWorldPos);
       const horiz = Math.hypot(dir.x, dir.z);
 
-      this.turretMount.rotation.y = Math.atan2(-dir.x, -dir.z);
+      // Smooth turret tracking so fast fly-bys and tight turns can out-maneuver base AA
+      const desiredYaw = Math.atan2(-dir.x, -dir.z);
+      let yawDiff = desiredYaw - this.turretMount.rotation.y;
+      while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+      while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+      this.turretMount.rotation.y += THREE.MathUtils.clamp(yawDiff, -dt * 2.4, dt * 2.4);
       this.turretGunPivot.rotation.x = THREE.MathUtils.clamp(
         Math.atan2(dir.y, Math.max(1, horiz)),
         0.05,
@@ -1304,13 +1309,24 @@ class CaptureBase {
       );
 
       if (this.turretFireTimer <= 0 && weapons) {
-        this.turretFireTimer = 0.68; // moderate light AA defense cadence
+        this.turretFireTimer = 0.92 + Math.random() * 0.25; // calmer, less oppressive AA cadence
         dir.normalize();
+        // ~45% base miss probability (higher if target is boosting/dodging) so tracers zip past instead of laser-hitting
+        const missChance = target.boosting || target.evadeTimer > 0 || Math.abs(target.bank || 0) > 0.55 ? 0.62 : 0.45;
+        if (Math.random() < missChance) {
+          const missAng = (Math.random() < 0.5 ? -1 : 1) * (0.12 + Math.random() * 0.1);
+          const missY = (Math.random() - 0.5) * 0.16;
+          const ca = Math.cos(missAng);
+          const sa = Math.sin(missAng);
+          const nx = dir.x * ca - dir.z * sa;
+          const nz = dir.x * sa + dir.z * ca;
+          dir.set(nx, dir.y + missY, nz).normalize();
+        }
         const muzzle = this.turretWorldPos.clone().addScaledVector(dir, 5.0);
         weapons.spawnAABullet(this.owner, muzzle, dir, {
-          damage: 9,
+          damage: 7,
           speed: aaSpeed,
-          spread: 0.055,
+          spread: 0.085,
           label: `AA BASE ${this.id}`
         });
         effects?.spawnMuzzleFlash(muzzle, new THREE.Vector3());

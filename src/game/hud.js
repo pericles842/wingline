@@ -391,7 +391,14 @@ export class HUD {
           : `DETECTADO POR SONAR · ${ship.revealTimer.toFixed(1)}s`;
       badge(statusTxt, statusCol);
     } else if (isGunner) {
-      bar('ANTIAÉREA', 1, '#ffd43b', 'CLIC DISPARAR · Q/E GIRAR');
+      const heat = ship.aaHeat || 0;
+      const over = !!ship.aaOverheated;
+      bar(
+        'CALOR AA',
+        heat,
+        over || heat > 0.8 ? '#ff3b1f' : heat > 0.5 ? '#ffa94d' : '#ffd43b',
+        over ? 'SOBRECALENTADA' : `${Math.round(heat * 100)}% · CLIC`
+      );
     } else if (ship.type === 'destroyer') {
       bar('TURBO', ship.boostEnergy, '#ffd43b', ship.boosting ? 'ACTIVO' : 'SHIFT IMPULSO');
       const salvoMax = ship.def.salvo.reload;
@@ -1524,17 +1531,17 @@ export class HUD {
             ctx.fillRect(-bw / 2, -12, bw * pct, 3);
           }
 
-          // Text label only when locked (or revealed enemy sub so you know it's a sub)
+          // Clean distance readout only (no vehicle type clutter)
           if (isLocked || isSub) {
             ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'top';
-            const tag = isDestr ? 'DESTRUCTOR' : a.type === 'boat' ? 'BARCO' : 'SUBMARINO';
+            const txt = `${Math.round(dist)}m`;
             ctx.lineWidth = 2.5;
             ctx.strokeStyle = 'rgba(10, 20, 30, 0.72)';
-            ctx.strokeText(`${tag} ${Math.round(dist)}m`, 0, 8);
+            ctx.strokeText(txt, 0, 8);
             ctx.fillStyle = '#ffffff';
-            ctx.fillText(`${tag} ${Math.round(dist)}m`, 0, 8);
+            ctx.fillText(txt, 0, 8);
           }
         } else {
           // Minimal unobtrusive ally ship mark (no text clutter)
@@ -1582,7 +1589,7 @@ export class HUD {
         if (isLocked) {
           ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
           ctx.textAlign = 'center';
-          const txt = `${a.def.name.toUpperCase()} ${Math.round(dist)}m`;
+          const txt = `${Math.round(dist)}m`;
           ctx.lineWidth = 2.5;
           ctx.strokeStyle = 'rgba(10, 20, 30, 0.72)';
           ctx.strokeText(txt, 0, size + 12);
@@ -1694,8 +1701,20 @@ export class HUD {
     const pullDy = cy - midY;
     const pullDist = Math.hypot(pullDx, pullDy);
 
-    const mainCol = leadAssistActive ? '#ff3b1f' : '#ffffff';
-    const tickCol = leadAssistActive ? '#ff3b1f' : '#ffffff';
+    const isAAGunner = player.isShip && player.type === 'destroyer' && player.playerSeat === 'gunner';
+    const aaHeat = isAAGunner ? (player.aaHeat || 0) : 0;
+    const aaOverheated = isAAGunner && !!player.aaOverheated;
+    const heatRed = aaOverheated || aaHeat >= 0.78;
+    const heatWarm = !heatRed && aaHeat >= 0.45;
+
+    const mainCol = heatRed
+      ? '#ff3b1f'
+      : heatWarm
+        ? '#ffa94d'
+        : leadAssistActive
+          ? '#ff3b1f'
+          : '#ffffff';
+    const tickCol = mainCol;
     const inkCol = 'rgba(11, 20, 30, 0.85)';
 
     // Delicate architectural hair-dots leading from screen center when steering far off-axis
@@ -1723,13 +1742,29 @@ export class HUD {
     ctx.save();
     ctx.translate(cx, cy);
 
-    // Subtle smooth recoil bloom when firing
-    const firingNow = player.controls.firePrimary;
+    // Subtle smooth recoil bloom when firing + Destroyer AA heat expansion (turns red & expands when overheated!)
+    const firingNow = player.controls.firePrimary && !aaOverheated;
     this._reticleKick = THREE.MathUtils.lerp(this._reticleKick || 0, firingNow ? 1 : 0, firingNow ? 0.34 : 0.14);
     const firingKick = this._reticleKick * 4.2;
-    const ringR = (leadAssistActive ? 12 : 14.5) + firingKick;
+    const heatExpand = isAAGunner ? aaHeat * 11.5 + (aaOverheated ? 5.5 + Math.sin(performance.now() * 0.018) * 1.4 : 0) : 0;
+    const ringR = (leadAssistActive ? 12 : 14.5) + firingKick + heatExpand;
 
     ctx.save();
+
+    // Sleek hairline heat/cooldown ring outside the Destroyer AA reticle (zero text)
+    if (isAAGunner && aaHeat > 0.04) {
+      const hr = ringR + 4.8;
+      const startA = -Math.PI * 0.5;
+      const endA = startA + Math.min(1, aaHeat) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, hr, startA, endA);
+      ctx.strokeStyle = inkCol;
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+      ctx.strokeStyle = heatRed ? '#ff3b1f' : heatWarm ? '#ffa94d' : 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = aaOverheated ? 1.85 : 1.35;
+      ctx.stroke();
+    }
 
     // 4 thin segmented arcs with crisp dark-ink halo so it stays legible over white clouds & bright ocean
     const gap = 0.24;

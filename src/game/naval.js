@@ -17,10 +17,10 @@ export const SHIP_TYPES = {
     length: 46,
     beam: 9,
     hitRadius: 5.8,
-    maxSpeed: 35,
-    accel: 10,
-    turnRate: 0.62,
-    boostMult: 1.3,
+    maxSpeed: 40,
+    accel: 16,
+    turnRate: 0.78,
+    boostMult: 1.38,
     captureWeight: 0,
     escortRadius: 155,
     respawn: 32,
@@ -50,10 +50,10 @@ export const SHIP_TYPES = {
     length: 25,
     beam: 6,
     hitRadius: 3.9,
-    maxSpeed: 50,
-    accel: 19,
-    turnRate: 1.18,
-    boostMult: 1.42,
+    maxSpeed: 58,
+    accel: 28,
+    turnRate: 1.48,
+    boostMult: 1.45,
     captureWeight: 2.2,
     respawn: 16,
     tickets: 3,
@@ -80,9 +80,9 @@ export const SHIP_TYPES = {
     length: 31,
     beam: 5,
     hitRadius: 3.5,
-    maxSpeed: 34,
-    accel: 11.5,
-    turnRate: 0.92,
+    maxSpeed: 40,
+    accel: 18,
+    turnRate: 1.15,
     boostMult: 1.0,
     captureWeight: 0,
     respawn: 24,
@@ -180,7 +180,7 @@ const C = {
   subDeck: 0x5c6b78
 };
 
-// Clean, bold minimalist voxel ships matching the crisp color-blocking style of Wingline's aircraft
+// Balanced, crisp voxel ships matching Wingline's aircraft craft: layered silhouettes, clean architectural lines, zero visual noise
 function shipBoxes(type, team) {
   const tc = TEAM_META[team].primary;
   const ts = TEAM_META[team].secondary;
@@ -189,80 +189,151 @@ function shipBoxes(type, team) {
   const box = (x, y, z, sx, sy, sz, color) => b.push({ x, y, z, sx, sy, sz, color });
 
   if (type === 'destroyer') {
-    // Clean bold stepped warship hull (bow toward -Z)
-    box(0, 0.4, 0.5, 8.4, 3.6, 33, C.hull);
-    box(0, -1.05, 0.5, 8.5, 0.7, 33.2, C.waterline);
-    box(0, 0.9, -18.8, 6.8, 3.5, 5.8, C.hull);
-    box(0, 1.35, -23.4, 4.2, 3.2, 4.0, C.white);
-    box(0, 1.65, -26.2, 2.0, 2.7, 2.2, tc);
-    box(0, 0.5, 19.0, 7.0, 3.2, 4.2, C.hullDark);
-    // Crisp white deck + bold team color bands
-    box(0, 2.32, 0.0, 7.8, 0.3, 35, C.deck);
-    box(0, 2.6, -20.5, 5.8, 0.3, 6.5, C.white);
-    box(0, 1.5, -14.8, 8.54, 0.85, 4.5, tc);
-    box(0, 1.5, 14.5, 8.54, 0.8, 3.4, tc);
-    // Clean minimalist tiered bridge (matches aircraft cockpit aesthetic)
-    box(0, 4.1, -8.0, 5.8, 3.4, 7.0, C.white);
-    box(0, 6.7, -8.3, 4.6, 1.8, 4.8, C.deck);
-    box(0, 6.85, -10.75, 4.2, 0.72, 0.2, C.glass);
-    box(0, 7.15, -10.8, 2.2, 0.22, 0.1, C.glassGlint);
-    box(0, 7.9, -8.3, 5.1, 0.36, 5.2, ts); // AA bridge roof (TURRET_LAYOUT y=8.15)
-    // Clean mainmast (radar spins at y=14.4, z=-5.6)
-    box(0, 10.6, -5.6, 0.55, 6.8, 0.55, C.gunDark);
-    box(0, 12.2, -5.6, 4.4, 0.32, 0.32, C.white);
-    // Twin bold smokestacks with team stripes
-    box(0, 5.2, -1.2, 3.0, 5.4, 3.6, C.white);
-    box(0, 8.05, -1.2, 3.15, 0.75, 3.75, C.black);
-    box(0, 6.9, -1.2, 3.12, 0.85, 3.72, tc);
-    box(0, 4.6, 4.2, 2.6, 4.4, 3.2, C.white);
-    box(0, 6.95, 4.2, 2.75, 0.65, 3.35, C.black);
-    box(0, 5.95, 4.2, 2.72, 0.75, 3.32, tc);
-    // Clean aft AA platform (TURRET_LAYOUT y=4.7, z=9.6)
-    box(0, 3.55, 9.6, 5.4, 2.3, 6.0, C.white);
-    box(0, 4.6, 9.6, 5.5, 0.25, 6.1, ta);
-    // Clean stern depth-charge pods
-    box(1.9, 2.9, 19.6, 1.0, 0.9, 2.4, C.black);
-    box(-1.9, 2.9, 19.6, 1.0, 0.9, 2.4, C.black);
+    // 1. Sleek multi-stepped warship hull + red waterline keel + flared bow
+    box(0, 0.35, 0.5, 8.6, 3.6, 32.0, C.hull);
+    box(0, -1.1, 0.5, 8.75, 0.78, 32.6, C.waterline);
+    box(0, 0.75, -17.5, 7.2, 3.8, 5.2, C.hull);
+    box(0, 1.25, -21.8, 5.0, 3.6, 4.4, C.hull);
+    box(0, 1.7, -25.2, 2.8, 3.2, 3.2, C.white);
+    box(0, 2.0, -27.4, 1.3, 2.6, 1.8, tc);
+    box(0, -0.9, -19.2, 6.4, 0.7, 7.6, C.waterline);
+    box(0, 0.45, 18.8, 7.4, 3.2, 5.0, C.hullDark);
+    box(0, 0.55, 22.0, 5.6, 2.8, 2.0, C.hullDark);
+    // Side armor belt + bold team stripes + gunwale trim
+    box(0, 0.9, 0.5, 9.0, 0.65, 28.0, C.hullDark);
+    box(0, 1.55, -14.8, 8.85, 0.9, 4.6, tc);
+    box(0, 1.55, 14.5, 8.85, 0.85, 3.6, tc);
+    box(0, 2.34, 0.4, 8.0, 0.32, 35.4, C.deck);
+    box(0, 2.72, -19.8, 6.2, 0.34, 8.0, C.white);
+    box(-4.1, 2.55, 0.5, 0.28, 0.42, 30.0, C.white);
+    box(4.1, 2.55, 0.5, 0.28, 0.42, 30.0, C.white);
+    // Bow anchor hawse + capstan
+    box(0, 3.15, -22.2, 1.2, 0.65, 1.2, C.gunDark);
+    box(-2.8, 1.8, -21.2, 0.35, 0.8, 0.8, C.black);
+    box(2.8, 1.8, -21.2, 0.35, 0.8, 0.8, C.black);
+
+    // 2. Layered architectural bridge + wing balconies + panoramic visor
+    box(0, 3.85, -8.0, 6.2, 3.0, 7.6, C.white);
+    box(0, 4.35, -11.9, 4.4, 1.6, 0.35, C.hull);
+    box(0, 6.0, -8.4, 5.0, 1.6, 5.2, C.white);
+    box(0, 6.25, -8.6, 7.6, 0.85, 1.7, C.deck); // bridge observation wings
+    box(-3.7, 6.8, -8.6, 0.32, 0.55, 1.7, tc);
+    box(3.7, 6.8, -8.6, 0.32, 0.55, 1.7, tc);
+    box(0, 7.25, -8.4, 4.5, 1.2, 4.6, C.deck);
+    box(0, 7.3, -10.75, 4.1, 0.72, 0.22, C.glass);
+    box(0, 7.56, -10.82, 2.2, 0.2, 0.12, C.glassGlint);
+    box(-2.3, 7.3, -8.8, 0.18, 0.65, 2.8, C.glass);
+    box(2.3, 7.3, -8.8, 0.18, 0.65, 2.8, C.glass);
+    box(0, 8.0, -8.3, 5.1, 0.34, 5.2, ts); // AA bridge roof (TURRET_LAYOUT y=8.15)
+
+    // 3. Tripod mainmast + crow's nest + yardarms (radar spins at y=14.2, z=-5.6)
+    box(0, 10.6, -5.6, 0.6, 6.8, 0.6, C.gunDark);
+    box(-1.0, 9.0, -4.7, 0.32, 3.8, 0.32, C.gunDark);
+    box(1.0, 9.0, -4.7, 0.32, 3.8, 0.32, C.gunDark);
+    box(0, 11.4, -5.6, 1.4, 0.7, 1.4, C.white);
+    box(0, 12.6, -5.6, 5.2, 0.28, 0.28, C.white);
+
+    // 4. Twin bold smokestacks with intake trunks, team bands & black caps
+    box(0, 3.4, -1.2, 4.2, 1.8, 4.8, C.deck);
+    box(0, 5.5, -1.2, 2.9, 5.2, 3.7, C.white);
+    box(0, 8.25, -1.2, 3.1, 0.75, 3.9, C.black);
+    box(0, 7.1, -1.2, 3.05, 0.85, 3.85, tc);
+    box(0, 3.25, 4.2, 3.8, 1.5, 4.2, C.deck);
+    box(0, 4.9, 4.2, 2.5, 4.2, 3.2, C.white);
+    box(0, 7.15, 4.2, 2.7, 0.65, 3.4, C.black);
+    box(0, 6.15, 4.2, 2.65, 0.75, 3.35, tc);
+
+    // 5. Twin side lifeboats / escort torpedo launchers (clean midship volume)
+    for (const sx of [-3.35, 3.35]) {
+      box(sx, 3.3, 1.4, 1.25, 0.9, 4.4, C.white);
+      box(sx, 3.8, 1.4, 1.0, 0.26, 3.6, ta);
+    }
+
+    // 6. Aft deckhouse + AA platform (TURRET_LAYOUT y=4.7, z=9.6) + stern depth-charge racks
+    box(0, 3.55, 9.6, 5.6, 2.25, 6.2, C.white);
+    box(0, 4.6, 9.6, 5.8, 0.28, 6.4, ta);
+    for (const sx of [-2.0, 2.0]) {
+      box(sx, 2.85, 19.8, 1.25, 0.95, 3.0, C.hullDark);
+      box(sx, 3.45, 19.2, 0.9, 0.65, 0.8, C.black);
+      box(sx, 3.45, 20.4, 0.9, 0.65, 0.8, C.black);
+    }
   } else if (type === 'boat') {
-    // Clean, sporty minimalist fast-attack boat (matches Caza's bold clean lines!)
-    box(0, 0.35, 1.0, 6.0, 2.6, 16.5, C.white);
-    box(0, -0.85, 1.0, 6.08, 0.6, 16.7, C.waterline);
-    box(0, 0.7, -9.0, 4.6, 2.5, 4.0, C.white);
-    box(0, 1.0, -12.2, 2.6, 2.2, 3.0, tc);
-    box(0, 1.3, -7.2, 6.12, 0.8, 3.4, tc);
-    // Clean warm wooden deck
-    box(0, 1.82, 0.2, 5.5, 0.26, 18.5, C.deckWood);
-    box(0, 2.0, -7.2, 2.8, 0.35, 2.8, C.hull); // gun mount
-    // Sleek minimalist cabin + cockpit visor
-    box(0, 3.3, 1.8, 4.1, 2.6, 5.8, C.white);
-    box(0, 3.9, -1.15, 3.8, 0.85, 0.2, C.glass);
-    box(0, 4.2, -1.2, 2.0, 0.22, 0.1, C.glassGlint);
-    box(0, 4.82, 1.8, 4.5, 0.42, 6.2, tc);
-    // Clean compact mast + flag
-    box(0, 6.7, 3.1, 0.34, 3.4, 0.34, C.gunDark);
-    box(0, 7.9, 4.0, 0.16, 0.95, 1.8, ta);
-    // Clean stern booster block
-    box(0, 2.5, 7.6, 3.8, 1.1, 2.8, C.hullDark);
+    // 1. Sleek fast-attack stepped hull + red waterline + flared pointed bow + chine stripes
+    box(0, 0.3, 1.2, 6.2, 2.5, 16.0, C.white);
+    box(0, -0.9, 1.0, 6.32, 0.65, 16.5, C.waterline);
+    box(0, 0.65, -8.4, 5.0, 2.6, 4.4, C.white);
+    box(0, 0.95, -11.8, 3.2, 2.4, 3.4, C.white);
+    box(0, 1.2, -14.2, 1.5, 2.0, 2.0, tc);
+    box(0, -0.75, -10.2, 4.2, 0.6, 5.4, C.waterline);
+    box(0, 1.25, -7.2, 6.38, 0.72, 4.4, tc);
+    box(0, 0.75, 1.4, 6.42, 0.42, 14.4, ts);
+    // Warm wooden deck + crisp white side coamings
+    box(0, 1.78, 0.0, 5.6, 0.28, 19.4, C.deckWood);
+    box(-2.85, 2.02, 0.5, 0.24, 0.36, 15.8, C.white);
+    box(2.85, 2.02, 0.5, 0.24, 0.36, 15.8, C.white);
+    box(0, 1.98, -7.2, 2.9, 0.4, 2.9, C.hull); // forward deck gun ring
+
+    // 2. Sculpted stepped pilothouse with panoramic wrap-around glass
+    box(0, 3.05, 1.9, 4.4, 2.2, 6.4, C.white);
+    box(0, 3.6, -1.35, 3.8, 0.9, 0.24, C.glass);
+    box(0, 3.9, -1.42, 2.1, 0.22, 0.12, C.glassGlint);
+    box(-2.22, 3.55, 0.7, 0.16, 0.75, 2.8, C.glass);
+    box(2.22, 3.55, 0.7, 0.16, 0.75, 2.8, C.glass);
+    box(0, 4.35, 2.1, 4.7, 0.42, 6.6, tc);
+    box(0, 4.72, 0.6, 2.6, 0.35, 2.2, C.white); // upper navigation brow
+
+    // 3. Twin visible 4-rocket assault pods mounted cleanly on the cabin flanks!
+    for (const sx of [-2.65, 2.65]) {
+      box(sx, 3.15, 2.4, 1.05, 1.05, 3.4, C.hullDark);
+      box(sx, 3.15, 0.65, 0.9, 0.9, 0.24, ta); // bright rocket warhead caps
+      box(sx, 3.78, 2.4, 0.85, 0.22, 2.6, tc);
+    }
+
+    // 4. Swept mast + compact radome + bright team pennant
+    box(0, 5.15, 2.8, 1.1, 0.7, 1.1, C.white); // radome
+    box(0, 6.9, 3.6, 0.32, 3.6, 0.32, C.gunDark);
+    box(0, 7.6, 3.6, 2.2, 0.22, 0.22, C.white);
+    box(0, 8.2, 4.5, 0.16, 0.95, 1.85, ta);
+
+    // 5. Twin stern turbo-jet exhaust pods + rear transom
+    box(0, 2.25, 7.9, 4.4, 0.9, 2.8, C.hull);
+    box(-1.5, 2.15, 9.3, 1.1, 1.0, 1.4, C.black);
+    box(1.5, 2.15, 9.3, 1.1, 1.0, 1.4, C.black);
   } else {
-    // Clean, iconic minimalist submarine
-    box(0, 0.0, 0.0, 4.6, 3.2, 22.0, C.subHull);
-    box(0, 0.05, -13.0, 3.4, 2.5, 4.4, C.subHull);
-    box(0, 0.05, -15.8, 2.0, 1.6, 1.8, C.hullDark);
-    box(0, -0.05, 13.0, 3.2, 2.4, 4.4, C.subHull);
-    box(0, -0.05, 15.8, 1.6, 1.3, 1.8, C.hullDark);
-    // Crisp deck stripe + bow & stern hydroplanes
-    box(0, 1.75, -0.5, 2.4, 0.3, 20.4, C.subDeck);
-    box(0, 0.35, -11.4, 6.0, 0.26, 1.3, C.hullDark);
-    box(0, -0.05, 16.0, 6.2, 0.28, 1.4, C.hullDark);
-    box(0, 0.3, 16.0, 0.32, 4.0, 1.4, C.hullDark);
-    // Clean conning tower (sail) with bold team band + glass visor + periscope
-    box(0, 3.7, -3.4, 2.4, 3.6, 5.8, C.subHull);
-    box(0, 4.5, -6.35, 1.6, 0.5, 0.16, C.glass);
-    box(0, 5.7, -3.4, 2.5, 0.6, 5.9, tc);
-    box(0, 5.2, -3.4, 2.48, 0.24, 5.86, C.white);
-    box(0, 4.2, -3.4, 5.2, 0.28, 1.3, C.hullDark);
-    box(0, 7.4, -2.6, 0.32, 3.2, 0.32, C.gunDark);
-    box(0, 8.95, -2.9, 0.42, 0.42, 0.85, C.white);
+    // 1. Sculpted multi-stage submarine pressure hull + side ballast saddle tanks
+    box(0, 0.0, 0.0, 4.8, 3.3, 21.0, C.subHull);
+    box(0, -0.35, -0.4, 5.5, 1.6, 17.0, C.hullDark); // sleek lateral ballast bulges
+    box(0, 0.1, -12.6, 3.8, 2.8, 4.6, C.subHull);
+    box(0, 0.15, -15.6, 2.5, 2.0, 2.6, C.hullDark);
+    box(0, 0.15, -17.3, 1.4, 1.3, 1.4, C.black);
+    // Twin bow torpedo-tube shutter doors
+    box(-0.75, 0.15, -17.95, 0.48, 0.48, 0.25, ta);
+    box(0.75, 0.15, -17.95, 0.48, 0.48, 0.25, ta);
+    box(0, -0.05, 12.6, 3.6, 2.6, 4.6, C.subHull);
+    box(0, -0.05, 15.6, 2.2, 1.7, 2.4, C.hullDark);
+    box(0, -0.05, 17.0, 1.2, 1.1, 1.2, C.black);
+
+    // 2. Crisp casing deck + flood vents + bow & cruciform stern dive planes
+    box(0, 1.78, -0.4, 2.8, 0.34, 22.6, C.subDeck);
+    box(0, 1.98, -0.4, 1.2, 0.14, 20.0, C.white);
+    box(0, 0.35, -11.4, 6.8, 0.28, 1.45, C.hullDark); // bow hydroplanes
+    box(0, -0.05, 16.0, 6.8, 0.3, 1.5, C.hullDark);   // stern horizontal fins
+    box(0, 0.35, 16.0, 0.34, 4.4, 1.5, C.hullDark);   // stern vertical rudder
+    box(0, 2.35, 16.0, 0.36, 0.55, 1.3, tc);
+
+    // 3. Streamlined conning tower (sail) + diving planes + bridge slit + dual masts
+    box(0, 3.55, -3.2, 2.5, 3.5, 6.4, C.subHull);
+    box(0, 3.45, -6.55, 1.7, 2.8, 1.0, C.subHull); // tapered sail leading edge
+    box(0, 4.5, -7.1, 1.5, 0.55, 0.18, C.glass);
+    box(0, 4.65, -7.14, 0.85, 0.16, 0.1, C.glassGlint);
+    box(0, 5.55, -3.2, 2.62, 0.65, 6.6, tc);
+    box(0, 5.05, -3.2, 2.58, 0.24, 6.5, C.white);
+    box(0, 4.1, -3.5, 5.8, 0.28, 1.4, C.hullDark); // sail fairwater planes
+    // Periscope + radar snorkel mast
+    box(0, 7.45, -2.5, 0.34, 3.4, 0.34, C.gunDark);
+    box(0, 9.05, -2.85, 0.44, 0.44, 0.9, C.white);
+    box(0, 6.95, -4.1, 0.26, 2.4, 0.26, C.gunDark);
+    box(0, 8.15, -4.1, 0.9, 0.26, 0.26, ta);
   }
   return b;
 }
@@ -271,19 +342,25 @@ function turretBoxes(kind) {
   const base = [];
   const barrels = [];
   if (kind === 'main') {
-    base.push({ x: 0, y: 0.78, z: 0.2, sx: 4.2, sy: 1.55, sz: 4.6, color: C.gun });
-    base.push({ x: 0, y: 1.68, z: 0.4, sx: 3.4, sy: 0.3, sz: 3.4, color: C.white });
-    barrels.push({ x: 0.78, y: 0, z: -2.7, sx: 0.5, sy: 0.5, sz: 5.2, color: C.gunDark });
-    barrels.push({ x: -0.78, y: 0, z: -2.7, sx: 0.5, sy: 0.5, sz: 5.2, color: C.gunDark });
+    base.push({ x: 0, y: 0.72, z: 0.25, sx: 4.3, sy: 1.48, sz: 4.7, color: C.gun });
+    base.push({ x: 0, y: 1.56, z: 0.45, sx: 3.5, sy: 0.34, sz: 3.6, color: C.white });
+    base.push({ x: 0, y: 0.95, z: 1.65, sx: 5.0, sy: 0.48, sz: 0.6, color: C.gunDark }); // rangefinder ears
+    base.push({ x: 0, y: 0.85, z: -2.05, sx: 2.8, sy: 0.85, sz: 0.45, color: C.hullDark }); // mantlet
+    barrels.push({ x: 0.8, y: 0, z: -2.75, sx: 0.52, sy: 0.52, sz: 5.4, color: C.gunDark });
+    barrels.push({ x: -0.8, y: 0, z: -2.75, sx: 0.52, sy: 0.52, sz: 5.4, color: C.gunDark });
+    barrels.push({ x: 0.8, y: 0, z: -5.35, sx: 0.62, sy: 0.62, sz: 0.4, color: C.black });
+    barrels.push({ x: -0.8, y: 0, z: -5.35, sx: 0.62, sy: 0.62, sz: 0.4, color: C.black });
   } else if (kind === 'deck') {
-    base.push({ x: 0, y: 0.55, z: 0.2, sx: 2.5, sy: 1.05, sz: 2.5, color: C.gun });
-    base.push({ x: 0, y: 1.2, z: -0.9, sx: 2.5, sy: 1.2, sz: 0.28, color: C.white });
-    barrels.push({ x: 0, y: 0, z: -2.0, sx: 0.46, sy: 0.46, sz: 3.8, color: C.gunDark });
+    base.push({ x: 0, y: 0.52, z: 0.2, sx: 2.6, sy: 1.05, sz: 2.6, color: C.gun });
+    base.push({ x: 0, y: 1.2, z: -0.95, sx: 2.6, sy: 1.22, sz: 0.32, color: C.white });
+    base.push({ x: 0, y: 1.45, z: 0.2, sx: 1.9, sy: 0.25, sz: 1.8, color: C.hullDark });
+    barrels.push({ x: 0, y: 0, z: -2.05, sx: 0.48, sy: 0.48, sz: 3.9, color: C.gunDark });
+    barrels.push({ x: 0, y: 0, z: -3.95, sx: 0.58, sy: 0.58, sz: 0.35, color: C.black });
   } else {
-    base.push({ x: 0, y: 0.45, z: 0, sx: 2.0, sy: 0.9, sz: 2.0, color: C.gun });
-    base.push({ x: 0, y: 1.18, z: 0.35, sx: 1.95, sy: 0.9, sz: 0.25, color: C.white });
-    barrels.push({ x: 0.44, y: 0, z: -1.5, sx: 0.26, sy: 0.26, sz: 3.0, color: C.gunDark });
-    barrels.push({ x: -0.44, y: 0, z: -1.5, sx: 0.26, sy: 0.26, sz: 3.0, color: C.gunDark });
+    base.push({ x: 0, y: 0.45, z: 0, sx: 2.1, sy: 0.9, sz: 2.1, color: C.gun });
+    base.push({ x: 0, y: 1.18, z: 0.35, sx: 2.05, sy: 0.92, sz: 0.28, color: C.white });
+    barrels.push({ x: 0.46, y: 0, z: -1.55, sx: 0.28, sy: 0.28, sz: 3.1, color: C.gunDark });
+    barrels.push({ x: -0.46, y: 0, z: -1.55, sx: 0.28, sy: 0.28, sz: 3.1, color: C.gunDark });
   }
   return { base, barrels };
 }
@@ -372,6 +449,11 @@ export class Ship {
     this.depthReload = 0;
     this.aaCooldown = 0;
     this.aaSide = 0;
+    this.aaHeat = 0;
+    this.aaOverheated = false;
+    this.aaCoolDelay = 0;
+    this.rudderSmooth = 0;
+    this.lateralSpeed = 0;
     this.wakeTimer = 0;
     this.smokeTimer = 0;
     this.bobPhase = Math.random() * 10;
@@ -532,6 +614,11 @@ export class Ship {
     this.rocketTimer = 0;
     this.escortShielded = false;
     this.escortedCount = 0;
+    this.aaHeat = 0;
+    this.aaOverheated = false;
+    this.aaCoolDelay = 0;
+    this.rudderSmooth = 0;
+    this.lateralSpeed = 0;
     this.ai.retarget = 0;
     this.ai.shipTarget = null;
     this.ai.airTarget = null;
@@ -668,13 +755,19 @@ export class Ship {
   _syncVisual(dt, time) {
     let baseY = 0;
     if (this.type === 'sub') baseY = THREE.MathUtils.lerp(SUB_SURFACE_Y, SUB_DIVE_Y, this.depth);
-    const bob = Math.sin(time * 1.3 + this.bobPhase) * (this.type === 'boat' ? 0.22 : 0.14);
+    const speedRatio = clamp(this.speed / this.def.maxSpeed, -0.5, 1.5);
+    const bob = Math.sin(time * (1.3 + Math.abs(speedRatio) * 0.6) + this.bobPhase) * (this.type === 'boat' ? 0.24 : 0.14);
     this.root.position.set(this.position.x, baseY + bob, this.position.z);
-    const lean = -this.controls.rudder * clamp(this.speed / this.def.maxSpeed, -1, 1) * (this.type === 'boat' ? 0.09 : 0.05);
+    // Agile carving heel into turns + subtle bow lift when accelerating/boosting
+    const leanScale = this.type === 'boat' ? 0.16 : this.type === 'sub' ? 0.09 : 0.065;
+    const lean = -this.rudderSmooth * clamp(speedRatio, -0.6, 1.2) * leanScale;
+    const bowLift =
+      clamp(speedRatio, -0.25, 1.4) * (this.type === 'boat' ? 0.055 : 0.02) +
+      (this.boosting ? (this.type === 'boat' ? 0.032 : 0.015) : 0);
     this.root.rotation.set(
-      Math.sin(time * 0.9 + this.bobPhase) * 0.012,
+      bowLift + Math.sin(time * 0.9 + this.bobPhase) * 0.012,
       this.yaw,
-      lean + Math.sin(time * 1.1 + this.bobPhase * 1.7) * 0.018
+      lean + Math.sin(time * 1.1 + this.bobPhase * 1.7) * 0.016
     );
     for (const t of this.turrets) {
       t.group.rotation.y = t.yaw;
@@ -914,39 +1007,65 @@ export class NavalForces {
     const d = s.def;
     const c = s.controls;
     // Turbo boost for surface ships (boats & destroyers) on Shift
-    const canBoost = s.type !== 'sub' && d.boostMult > 1 && c.boost && c.throttle > 0.1 && s.boostEnergy > 0.04;
+    const canBoost = s.type !== 'sub' && d.boostMult > 1 && c.boost && c.throttle > 0.05 && s.boostEnergy > 0.04;
     s.boosting = canBoost;
     if (canBoost) {
-      s.boostEnergy = Math.max(0, s.boostEnergy - dt / 3.5);
+      s.boostEnergy = Math.max(0, s.boostEnergy - dt / 3.6);
     } else if (s.type !== 'sub') {
-      s.boostEnergy = Math.min(1, s.boostEnergy + dt / 5.0);
+      s.boostEnergy = Math.min(1, s.boostEnergy + dt / 4.4);
     }
 
-    let top = d.maxSpeed * (canBoost ? d.boostMult : 1);
-    let target = c.throttle >= 0 ? c.throttle * top : c.throttle * d.maxSpeed * 0.55;
-    if (s.type === 'sub' && s.submerged) target *= 0.92;
-    const dv = target - s.speed;
-    const acc = d.accel * (canBoost ? 1.55 : 1);
-    s.speed += clamp(dv, -acc * 1.8 * dt, acc * dt);
+    // Smooth responsive rudder + water carving feel
+    const rudderRate = s.type === 'boat' ? 9.5 : s.type === 'sub' ? 7.0 : 5.5;
+    s.rudderSmooth += (c.rudder - s.rudderSmooth) * (1 - Math.exp(-rudderRate * dt));
 
-    const speedFactor = 0.45 + 0.55 * Math.min(1, Math.abs(s.speed) / (d.maxSpeed * 0.4));
-    s.yaw = wrapAngle(s.yaw + c.rudder * d.turnRate * speedFactor * (s.speed >= -0.5 ? 1 : -1) * dt);
+    const top = d.maxSpeed * (canBoost ? d.boostMult : 1);
+    let target = c.throttle >= 0 ? c.throttle * top : c.throttle * d.maxSpeed * 0.62;
+    if (s.type === 'sub' && s.submerged) target *= 0.98;
+    const dv = target - s.speed;
+    const braking = Math.sign(dv) !== Math.sign(s.speed) && Math.abs(s.speed) > 1;
+    const acc = d.accel * (canBoost ? 1.65 : braking ? 2.15 : 1.0);
+    s.speed += clamp(dv, -acc * dt, acc * dt);
+
+    // Agile helm even at low speeds (bow-thruster feel so maneuvering around islands feels great)
+    const speedFactor = (0.72 + 0.34 * Math.min(1, Math.abs(s.speed) / (d.maxSpeed * 0.45))) * (canBoost ? 1.1 : 1.0);
+    const revSign = s.speed >= -2.5 ? 1 : -1;
+    s.yaw = wrapAngle(s.yaw + s.rudderSmooth * d.turnRate * speedFactor * revSign * dt);
     s._syncBasis();
 
-    const nx = s.position.x + s.forward.x * s.speed * dt;
-    const nz = s.position.z + s.forward.z * s.speed * dt;
-    const half = d.length * 0.45 * Math.sign(s.speed || 1);
-    const pad = d.beam * 0.55;
-    const blocked =
-      world.getGroundHeight(nx, nz, pad) > WORLD.WATER_Y + 0.3 ||
-      world.getGroundHeight(nx + s.forward.x * half, nz + s.forward.z * half, pad * 0.6) > WORLD.WATER_Y + 0.3;
-    if (blocked) {
-      s.speed *= -0.25;
-      s.ai.stuckTimer += dt;
-    } else {
+    // Subtle lateral water drift on high-speed hard turns (carving feel)
+    const driftTarget = -s.rudderSmooth * s.speed * (s.type === 'boat' ? 0.16 : 0.07);
+    s.lateralSpeed += (driftTarget - s.lateralSpeed) * (1 - Math.exp(-5.0 * dt));
+
+    const vx = s.forward.x * s.speed + s.right.x * s.lateralSpeed;
+    const vz = s.forward.z * s.speed + s.right.z * s.lateralSpeed;
+    const nx = s.position.x + vx * dt;
+    const nz = s.position.z + vz * dt;
+    const half = d.length * 0.42 * Math.sign(s.speed || 1);
+    const pad = d.beam * 0.5;
+    const isBlocked = (x, z) =>
+      world.getGroundHeight(x, z, pad) > WORLD.WATER_Y + 0.3 ||
+      world.getGroundHeight(x + s.forward.x * half, z + s.forward.z * half, pad * 0.55) > WORLD.WATER_Y + 0.3;
+
+    if (!isBlocked(nx, nz)) {
       s.position.x = nx;
       s.position.z = nz;
-      s.ai.stuckTimer = Math.max(0, s.ai.stuckTimer - dt * 0.5);
+      s.ai.stuckTimer = Math.max(0, s.ai.stuckTimer - dt * 0.6);
+    } else if (!isBlocked(nx, s.position.z)) {
+      // Smoothly glide along island coastline instead of jarring bounce-stops!
+      s.position.x = nx;
+      s.speed *= 0.92;
+      s.lateralSpeed *= 0.6;
+      s.ai.stuckTimer += dt * 0.35;
+    } else if (!isBlocked(s.position.x, nz)) {
+      s.position.z = nz;
+      s.speed *= 0.92;
+      s.lateralSpeed *= 0.6;
+      s.ai.stuckTimer += dt * 0.35;
+    } else {
+      s.speed *= -0.15;
+      s.lateralSpeed = 0;
+      s.ai.stuckTimer += dt;
     }
 
     const r = Math.hypot(s.position.x, s.position.z);
@@ -957,14 +1076,14 @@ export class NavalForces {
       s.speed *= 0.9;
     }
     s.position.y = s.type === 'sub' ? THREE.MathUtils.lerp(SUB_SURFACE_Y, SUB_DIVE_Y, s.depth) : 0;
-    s.velocity.copy(s.forward).multiplyScalar(s.speed);
+    s.velocity.set(vx, 0, vz);
   }
 
   _updateDive(s, dt, aircraft) {
     const d = s.def;
     if (s.oxygen <= 0.02) s.wantDive = false;
     const target = s.wantDive ? 1 : 0;
-    s.depth += clamp(target - s.depth, -dt / 1.1, dt / 1.1);
+    s.depth += clamp(target - s.depth, -dt / 0.68, dt / 0.68);
     s.submerged = s.depth > 0.55;
     if (s.depth > 0.05) s.oxygen = Math.max(0, s.oxygen - d.oxygenDrain * dt);
     else s.oxygen = Math.min(1, s.oxygen + d.oxygenRefill * dt);
@@ -1409,8 +1528,32 @@ export class NavalForces {
         }
       }
     } else {
-      wantFire = s.controls.firePrimary;
+      // Destroyer player AA gunner heat & overheat system:
+      // Sustained fire (~3.3s) overheats barrels; cools down in ~2.25s before firing again.
+      if (s.aaOverheated) {
+        s.aaHeat = Math.max(0, s.aaHeat - dt / 2.25);
+        if (s.aaHeat <= 0) s.aaOverheated = false;
+        wantFire = false;
+      } else if (s.controls.firePrimary) {
+        s.aaHeat = Math.min(1, s.aaHeat + dt / 3.3);
+        s.aaCoolDelay = 0.25;
+        if (s.aaHeat >= 1) {
+          s.aaOverheated = true;
+          wantFire = false;
+        } else {
+          wantFire = true;
+        }
+      } else {
+        s.aaCoolDelay = Math.max(0, s.aaCoolDelay - dt);
+        if (s.aaCoolDelay <= 0) {
+          s.aaHeat = Math.max(0, s.aaHeat - dt / 2.0);
+        }
+        wantFire = false;
+      }
     }
+
+    const fireSpec =
+      !byAI && s.aaHeat > 0.15 ? { ...spec, spread: spec.spread * (1 + s.aaHeat * 0.95) } : spec;
 
     for (const t of s.turrets) {
       if (t.kind !== 'aa') continue;
@@ -1420,7 +1563,7 @@ export class NavalForces {
       s._muzzle(t, _muzzle, _dir);
       _muzzle.addScaledVector(s.right, s.aaSide ? 0.42 : -0.42);
       s.aaSide ^= 1;
-      this.weapons.spawnBullet(s, _muzzle, _dir, spec);
+      this.weapons.spawnBullet(s, _muzzle, _dir, fireSpec);
       if (Math.random() < 0.35) this.effects.spawnMuzzleFlash(_muzzle, s.velocity);
       t.recoil = 0.5;
       s.aaCooldown = 1 / spec.rate;
@@ -1641,6 +1784,13 @@ export class NavalForces {
     _v2.copy(s.position).addScaledVector(s.forward, half * 0.95);
     _v2.y = 0;
     this.effects.spawnFoam(_v2, 0.5 + k * 0.6, s.forward);
+    // Crisp carving side-spray when turning hard at speed
+    if (Math.abs(s.rudderSmooth) > 0.42 && k > 0.45) {
+      const side = -Math.sign(s.rudderSmooth);
+      _v2.copy(s.position).addScaledVector(s.right, side * (s.def.beam * 0.55));
+      _v2.y = 0;
+      this.effects.spawnFoam(_v2, 0.75 + k * 0.65, s.forward);
+    }
   }
 
   _updateSinking(s, dt) {
