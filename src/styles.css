@@ -2644,6 +2644,110 @@ body.is-flying button {
   color: #ffffff;
 }
 
+/* Binance Pay QR Box (flat, clean, zero gradients) */
+.binance-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+  background: rgba(16, 30, 46, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-left: 3px solid #f0b90b;
+}
+
+.binance-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.donate-pill.binance {
+  background: rgba(240, 185, 11, 0.2);
+  color: #f0b90b;
+}
+
+.donate-sub b {
+  color: #ffffff;
+}
+
+.binance-qr-grid {
+  display: grid;
+  grid-template-columns: 164px 1fr;
+  gap: 14px;
+  align-items: center;
+}
+
+.binance-qr-frame {
+  background: #ffffff;
+  padding: 6px;
+  border: 2px solid #f0b90b;
+  line-height: 0;
+}
+
+.binance-qr-frame img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.binance-qr-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.binance-steps {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.binance-steps b {
+  color: #ffffff;
+}
+
+.binance-id-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  background: rgba(8, 18, 30, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.binance-id-val {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #d0ebff;
+}
+
+.binance-dl-btn {
+  width: 100%;
+}
+
+@media (max-width: 520px) {
+  .binance-qr-grid {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+  .binance-qr-frame {
+    width: 176px;
+  }
+  .binance-qr-side {
+    width: 100%;
+  }
+}
+
 .home-footer-keys {
   left: 50%;
   right: auto;

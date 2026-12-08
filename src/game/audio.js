@@ -331,6 +331,17 @@ export class SoundEngine {
     return this.muted;
   }
 
+  setBackgroundSuspended(suspended) {
+    if (!this.initialized || !this.ctx) return;
+    if (suspended) {
+      if (this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    } else if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
   updateEngine(active, speedNorm, boosting, throttle = 0, cloudDensity = 0) {
     if (!this.initialized || !this.ctx) return;
     const now = this.ctx.currentTime;

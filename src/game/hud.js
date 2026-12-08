@@ -101,6 +101,7 @@ export class HUD {
     this.elInputPlayerName = document.getElementById('input-player-name');
     this.elBtnHomePlay = document.getElementById('btn-home-play');
     this.elBtnHomePlayLabel = document.getElementById('btn-home-play-label');
+    this.elHomeSupportRow = document.querySelector('.home-support-row');
     this.elBtnHomeDonate = document.getElementById('btn-home-donate');
     this.elBtnHomeFunding = document.getElementById('btn-home-funding');
     this.elFundingModal = document.getElementById('funding-modal');
@@ -109,12 +110,11 @@ export class HUD {
     this.fundingTabs = Array.from(document.querySelectorAll('.funding-tab'));
     this.elFundingPanePlan = document.getElementById('funding-pane-plan');
     this.elFundingPaneDonate = document.getElementById('funding-pane-donate');
-    this.elDonateKofiSub = document.getElementById('donate-kofi-sub');
-    this.elDonateKofiAction = document.getElementById('donate-kofi-action');
-    this.elDonateBinanceSub = document.getElementById('donate-binance-sub');
-    this.elDonateBinanceAction = document.getElementById('donate-binance-action');
-    this.elDonateZinliSub = document.getElementById('donate-zinli-sub');
-    this.elDonateZinliAction = document.getElementById('donate-zinli-action');
+    this.elDonateBinanceUser = document.getElementById('donate-binance-user');
+    this.elDonateBinanceQr = document.getElementById('donate-binance-qr');
+    this.elDonateBinanceIdRow = document.getElementById('donate-binance-id-row');
+    this.elDonateBinanceIdVal = document.getElementById('donate-binance-id-val');
+    this.elBtnCopyBinanceId = document.getElementById('btn-copy-binance-id');
     this.homeModeButtons = Array.from(document.querySelectorAll('.home-mode-btn'));
     this.elBtnGoHome = document.getElementById('btn-go-home');
     this.elBtnGoHomePlane = document.getElementById('btn-go-home-plane');
@@ -780,6 +780,15 @@ export class HUD {
     this.elFundingModal?.classList.add('hidden');
   }
 
+  setPortalMode(isCrazyGames) {
+    if (isCrazyGames) {
+      this.closeFundingModal();
+      this.elHomeSupportRow?.classList.add('hidden');
+    } else {
+      this.elHomeSupportRow?.classList.remove('hidden');
+    }
+  }
+
   setFundingTab(tab) {
     const isDonate = tab === 'donate';
     for (const btn of this.fundingTabs) {
@@ -790,81 +799,26 @@ export class HUD {
   }
 
   _initDonateMethods() {
-    const igUrl = 'https://www.instagram.com/coffeecode.ve/';
-    const makeLink = (href, label, secondary = false) => {
-      const a = document.createElement('a');
-      a.className = `donate-btn${secondary ? ' is-secondary' : ''}`;
-      a.href = href;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      a.textContent = label;
-      return a;
-    };
-    const makeCopyBtn = (value, label = 'COPIAR') => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'donate-btn';
-      btn.textContent = label;
-      btn.addEventListener('click', () => {
-        navigator.clipboard?.writeText(value).catch(() => {});
-        btn.textContent = '¡COPIADO!';
-        btn.classList.add('is-copied');
-        clearTimeout(btn._t);
-        btn._t = setTimeout(() => {
-          btn.textContent = label;
-          btn.classList.remove('is-copied');
+    if (this.elDonateBinanceUser && DONATE_METHODS.binanceUser) {
+      this.elDonateBinanceUser.textContent = DONATE_METHODS.binanceUser;
+    }
+    if (this.elDonateBinanceQr && DONATE_METHODS.binanceQrPath) {
+      this.elDonateBinanceQr.src = DONATE_METHODS.binanceQrPath;
+    }
+    const binanceId = (DONATE_METHODS.binanceId || '').trim();
+    if (binanceId && this.elDonateBinanceIdRow && this.elDonateBinanceIdVal && this.elBtnCopyBinanceId) {
+      this.elDonateBinanceIdVal.textContent = `ID: ${binanceId}`;
+      this.elDonateBinanceIdRow.classList.remove('hidden');
+      this.elBtnCopyBinanceId.addEventListener('click', () => {
+        navigator.clipboard?.writeText(binanceId).catch(() => {});
+        this.elBtnCopyBinanceId.textContent = '¡COPIADO!';
+        this.elBtnCopyBinanceId.classList.add('is-copied');
+        clearTimeout(this.elBtnCopyBinanceId._t);
+        this.elBtnCopyBinanceId._t = setTimeout(() => {
+          this.elBtnCopyBinanceId.textContent = 'COPIAR ID';
+          this.elBtnCopyBinanceId.classList.remove('is-copied');
         }, 1800);
       });
-      return btn;
-    };
-
-    // Ko-fi
-    if (this.elDonateKofiAction) {
-      this.elDonateKofiAction.innerHTML = '';
-      const kofiUrl = (DONATE_METHODS.kofiUrl || '').trim();
-      if (kofiUrl) {
-        this.elDonateKofiAction.appendChild(makeLink(kofiUrl, 'IR A KO-FI ›'));
-      } else {
-        const pill = document.createElement('span');
-        pill.className = 'donate-status-pill';
-        pill.textContent = 'PRÓXIMAMENTE';
-        this.elDonateKofiAction.appendChild(pill);
-      }
-    }
-
-    // Binance Pay
-    if (this.elDonateBinanceAction) {
-      this.elDonateBinanceAction.innerHTML = '';
-      const binanceId = (DONATE_METHODS.binanceId || '').trim();
-      if (binanceId) {
-        if (this.elDonateBinanceSub) {
-          this.elDonateBinanceSub.textContent = `ID: ${binanceId}`;
-          this.elDonateBinanceSub.classList.add('is-value');
-        }
-        this.elDonateBinanceAction.appendChild(makeCopyBtn(binanceId, 'COPIAR ID'));
-      } else {
-        this.elDonateBinanceAction.appendChild(makeLink(igUrl, 'SOLICITAR ID ›', true));
-      }
-    }
-
-    // Zinli
-    if (this.elDonateZinliAction) {
-      this.elDonateZinliAction.innerHTML = '';
-      const zinliVal = (DONATE_METHODS.zinliValue || '').trim();
-      if (zinliVal) {
-        const isUrl = /^https?:\/\//i.test(zinliVal);
-        if (isUrl) {
-          this.elDonateZinliAction.appendChild(makeLink(zinliVal, 'ABRIR ZINLI ›'));
-        } else {
-          if (this.elDonateZinliSub) {
-            this.elDonateZinliSub.textContent = zinliVal;
-            this.elDonateZinliSub.classList.add('is-value');
-          }
-          this.elDonateZinliAction.appendChild(makeCopyBtn(zinliVal, 'COPIAR'));
-        }
-      } else {
-        this.elDonateZinliAction.appendChild(makeLink(igUrl, 'SOLICITAR ›', true));
-      }
     }
   }
 

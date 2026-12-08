@@ -9,6 +9,7 @@ import { BotAI } from './ai.js';
 import { SoundEngine } from './audio.js';
 import { HUD } from './hud.js';
 import { NavalForces } from './naval.js';
+import { crazyGames } from './crazygames.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -159,6 +160,8 @@ export class GameEngine {
     // Every unit that projectiles can hit: 20 planes + 14 ships
     this.allUnits = this.aircraft.concat(this.naval.ships);
     this._bindInput();
+    this.hud.setPortalMode(crazyGames.isCrazyGames);
+    crazyGames.init((isCg) => this.hud.setPortalMode(isCg));
     this.resetMatch(true);
 
     this.lastFrameTime = performance.now();
@@ -277,6 +280,7 @@ export class GameEngine {
   }
 
   _openHomeScreen() {
+    crazyGames.gameplayStop();
     this._releaseShip();
     if (this.player?.alive) this.player.hideForMenu();
     this.mode = 'home';
@@ -396,6 +400,7 @@ export class GameEngine {
     this.mouseNorm.x = 0;
     this.mouseNorm.y = 0;
     this.hud.hideDeployOverlay();
+    crazyGames.gameplayStart();
   }
 
   // Enjambre sonar: reveals enemy submarines in a radius (radar, markers, and bombs/charges can find them)
@@ -522,6 +527,7 @@ export class GameEngine {
       .add(new THREE.Vector3(0, ship.def.camHeight, 0));
     this.hud.hideDeployOverlay();
     this.hud.setNavalMode(true);
+    crazyGames.gameplayStart();
     const seatLabel = type === 'destroyer' ? (seat === 'gunner' ? ' · ARTILLERO' : ' · CAPITÁN') : '';
     const extraHint =
       type === 'destroyer' && seat === 'captain'
@@ -634,6 +640,7 @@ export class GameEngine {
   _openDeployMenu() {
     if (this.matchEnded || this.mode === 'home') return;
     if (this.mode === 'naval') {
+      crazyGames.gameplayStop();
       this.mode = 'menu';
       document.body.classList.remove('is-flying');
       this.mouseDownLeft = false;
@@ -648,6 +655,7 @@ export class GameEngine {
       return;
     }
     if (this.mode === 'flying') {
+      crazyGames.gameplayStop();
       this.mode = 'menu';
       document.body.classList.remove('is-flying');
       this.mouseDownLeft = false;
@@ -695,6 +703,16 @@ export class GameEngine {
           this._startFromHome(this.hud.selectedGameMode);
         }
         return;
+      }
+
+      if (
+        e.code === 'Space' ||
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight'
+      ) {
+        e.preventDefault();
       }
 
       if (e.code === 'Tab') {
@@ -797,6 +815,32 @@ export class GameEngine {
 
     window.addEventListener('contextmenu', (e) => {
       if (this.mode === 'flying' || this.mode === 'naval') e.preventDefault();
+    });
+
+    const releaseFocusInputs = () => {
+      this.keys.clear();
+      this.mouseDownLeft = false;
+      this.mouseDownRight = false;
+      this.scoreboardOpen = false;
+      this.hud.setScoreboardVisible(false, []);
+    };
+
+    window.addEventListener('blur', () => {
+      releaseFocusInputs();
+      this.sound.setBackgroundSuspended(true);
+    });
+
+    window.addEventListener('focus', () => {
+      if (!document.hidden) this.sound.setBackgroundSuspended(false);
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        releaseFocusInputs();
+        this.sound.setBackgroundSuspended(true);
+      } else {
+        this.sound.setBackgroundSuspended(false);
+      }
     });
   }
 
@@ -1013,6 +1057,8 @@ export class GameEngine {
     this.winReason = reason;
     this.mode = 'ended';
     document.body.classList.remove('is-flying');
+    crazyGames.gameplayStop();
+    if (winnerTeam === TEAM.BLUE) crazyGames.happytime();
     this.hud.showMatchEnd(winnerTeam, this.tickets, this.playerStats, reason);
   }
 
@@ -1235,6 +1281,7 @@ export class GameEngine {
           this.playerKillStreak = 1;
         }
         this.lastPlayerKillTime = now;
+        if (this.playerKillStreak >= 3) crazyGames.happytime();
       }
       const targetType = victim.isShip
         ? victim.type === 'destroyer'
@@ -1342,6 +1389,7 @@ export class GameEngine {
       this._releaseShip();
       this.player.respawnTimer = WORLD.RESPAWN_TIME + 2;
       this.mode = 'respawn';
+      crazyGames.gameplayStop();
       document.body.classList.remove('is-flying');
       this.mouseDownLeft = false;
       this.mouseDownRight = false;
@@ -1440,6 +1488,7 @@ export class GameEngine {
       this.shakeTime = 0.35;
       this.shakeIntensity = 2.2;
       this.mode = 'respawn';
+      crazyGames.gameplayStop();
       document.body.classList.remove('is-flying');
       this.mouseDownLeft = false;
       this.mouseDownRight = false;
