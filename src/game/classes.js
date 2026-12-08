@@ -14,9 +14,9 @@
 export const AIRCRAFT_CLASSES = {
   caza: {
     id: 'caza',
-    name: 'Caza',
+    name: 'Fighter',
     role: 'Interceptor',
-    summary: 'Alta velocidad y giro cerrado. Con F hace un looping de 360° para quitarse enemigos de la cola.',
+    summary: 'High speed and tight turns. Press F for a full 360° loop to shake enemies off your tail.',
     stats: {
       speed: 96,
       agility: 96,
@@ -35,7 +35,7 @@ export const AIRCRAFT_CLASSES = {
     captureWeight: 1.0,
     hitRadius: 4.3,
     primary: {
-      name: 'Ametralladoras Gemelas',
+      name: 'Twin Machine Guns',
       fireRate: 12,
       damage: 9.5,
       speed: 480,
@@ -47,12 +47,12 @@ export const AIRCRAFT_CLASSES = {
     // F: full 360° vertical loop (was a speed dash). Ends on the same heading and speed.
     secondary: {
       type: 'loop',
-      name: 'Looping 360°',
+      name: '360° Loop',
       cooldown: 6.5,
       duration: 2.1
     },
     // Right-click ordnance: limited ammo, refilled only on a carrier / supply landing (or respawn)
-    ordnance: { type: 'missiles', name: 'Misiles guiados', count: 3, speed: 250, damage: 30, turnRate: 2.4, range: 820, interval: 0.45 },
+    ordnance: { type: 'missiles', name: 'Homing Missiles', count: 3, speed: 250, damage: 30, turnRate: 2.4, range: 820, interval: 0.45 },
     repairAura: 0,
     voxels: [
       [0, -0.05, -4.05, 0.5, 0.5, 0.4, 'white'],
@@ -95,9 +95,9 @@ export const AIRCRAFT_CLASSES = {
 
   enjambre: {
     id: 'enjambre',
-    name: 'Enjambre',
-    role: 'Porta-Drones',
-    summary: 'Lanza 3 mini-drones autónomos que atacan tu objetivo designado y capturan bases contigo.',
+    name: 'Swarm',
+    role: 'Drone Carrier',
+    summary: 'Launches 3 autonomous mini-drones that hunt your designated target and capture bases with you.',
     stats: {
       speed: 80,
       agility: 82,
@@ -118,7 +118,7 @@ export const AIRCRAFT_CLASSES = {
     // Q / E barrel roll cooldown (others 2.6s): the Enjambre is the agile dodger
     evadeCooldown: 1.3,
     primary: {
-      name: 'Cañón Designador',
+      name: 'Designator Cannon',
       fireRate: 7.0,
       damage: 12.5,
       // Same ballistics as the Caza (speed & spread) so every plane aims the same way
@@ -131,7 +131,7 @@ export const AIRCRAFT_CLASSES = {
     },
     secondary: {
       type: 'drones',
-      name: 'Escuadrón 3 Drones',
+      name: '3-Drone Squad',
       cooldown: 14.0,
       count: 3,
       duration: 12.0,
@@ -141,7 +141,7 @@ export const AIRCRAFT_CLASSES = {
       droneRange: 340,
       droneCaptureWeight: 0.65
     },
-    ordnance: { type: 'sonar', name: 'Sonar antisubmarino', count: 3, radius: 480, duration: 14, interval: 2.0 },
+    ordnance: { type: 'sonar', name: 'Anti-Sub Sonar', count: 3, radius: 480, duration: 14, interval: 2.0 },
     repairAura: 3.0,
     voxels: [
       [0, 0, -3, 0.9, 0.8, 0.6, 'accent'],
@@ -186,9 +186,9 @@ export const AIRCRAFT_CLASSES = {
 
   artillado: {
     id: 'artillado',
-    name: 'Artillado',
-    role: 'Fortaleza Volante',
-    summary: 'Torreta trasera automática, cañón explosivo 37mm y 6 cohetes con escudo.',
+    name: 'Gunship',
+    role: 'Flying Fortress',
+    summary: 'Auto rear turret, 37mm explosive cannon, and 6-rocket salvo with armor shield.',
     stats: {
       speed: 58,
       agility: 60,
@@ -208,7 +208,7 @@ export const AIRCRAFT_CLASSES = {
     captureWeight: 1.6,
     hitRadius: 5.7,
     primary: {
-      name: 'Cañón 37mm HE',
+      name: '37mm HE Cannon',
       // Test: Caza fire rate (was 2.8/s, 16 dmg). Damage spread over more shots so DPS stays
       // close: ~38/s vs planes (was ~31), ~90/s vs ships & turrets (unchanged)
       fireRate: 12,
@@ -230,7 +230,7 @@ export const AIRCRAFT_CLASSES = {
     },
     secondary: {
       type: 'rockets',
-      name: '6 Cohetes + Escudo',
+      name: '6 Rockets + Shield',
       cooldown: 7.5,
       count: 6,
       damage: 24,
@@ -248,7 +248,7 @@ export const AIRCRAFT_CLASSES = {
       speed: 440,
       spread: 0.044
     },
-    ordnance: { type: 'bombs', name: 'Bombas antibuque', count: 3, damage: 120, splashRadius: 14, interval: 0.5 },
+    ordnance: { type: 'bombs', name: 'Anti-Ship Bombs', count: 3, damage: 120, splashRadius: 14, interval: 0.5 },
     repairAura: 0,
     voxels: [
       [0, -0.15, -3.2, 1.2, 1, 0.6, 'cockpit'],

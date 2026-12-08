@@ -2341,22 +2341,22 @@ export class World {
     const islandA = buildIslandLighthouse(LAYOUT.A.x, LAYOUT.A.z);
     allBoxes.push(...islandA.boxes);
     this.colliders.push(...islandA.colliders);
-    this.bases.push(new CaptureBase('A', 'Faro', LAYOUT.A, islandA.beaconPos, islandA.turretPos, this.scene));
+    this.bases.push(new CaptureBase('A', 'Lighthouse', LAYOUT.A, islandA.beaconPos, islandA.turretPos, this.scene));
 
     const islandB = buildIslandRefinery(LAYOUT.B.x, LAYOUT.B.z);
     allBoxes.push(...islandB.boxes);
     this.colliders.push(...islandB.colliders);
-    this.bases.push(new CaptureBase('B', 'Refinería', LAYOUT.B, islandB.beaconPos, islandB.turretPos, this.scene));
+    this.bases.push(new CaptureBase('B', 'Refinery', LAYOUT.B, islandB.beaconPos, islandB.turretPos, this.scene));
 
     const islandC = buildIslandFortress(LAYOUT.C.x, LAYOUT.C.z);
     allBoxes.push(...islandC.boxes);
     this.colliders.push(...islandC.colliders);
-    this.bases.push(new CaptureBase('C', 'Fortaleza', LAYOUT.C, islandC.beaconPos, islandC.turretPos, this.scene));
+    this.bases.push(new CaptureBase('C', 'Fortress', LAYOUT.C, islandC.beaconPos, islandC.turretPos, this.scene));
 
     const islandD = buildIslandObservatory(LAYOUT.D.x, LAYOUT.D.z);
     allBoxes.push(...islandD.boxes);
     this.colliders.push(...islandD.colliders);
-    this.bases.push(new CaptureBase('D', 'Observatorio', LAYOUT.D, islandD.beaconPos, islandD.turretPos, this.scene));
+    this.bases.push(new CaptureBase('D', 'Observatory', LAYOUT.D, islandD.beaconPos, islandD.turretPos, this.scene));
 
     // Central atoll (no base): a landmark and low-altitude cover in the middle of the diamond
     const atoll = buildIslandAtoll(0, 0);
@@ -2366,10 +2366,10 @@ export class World {
     // 4 Carriers: 2 permanent Home Carriers + 2 capturable Fleet Carriers on the outer flanks
     const carrierSpecs = [
       // Pushed outward with the bases so no carrier sits on top of a capture zone
-      { id: 'HOME_BLUE', name: 'Portaaviones Azul', team: TEAM.BLUE, capturable: false, pos: new THREE.Vector3(-760, 0, 620) },
-      { id: 'HOME_RED', name: 'Portaaviones Rojo', team: TEAM.RED, capturable: false, pos: new THREE.Vector3(760, 0, -620) },
-      { id: 'P1', name: 'Portaaviones Norte', team: TEAM.NEUTRAL, capturable: true, pos: new THREE.Vector3(-560, 0, -700) },
-      { id: 'P2', name: 'Portaaviones Sur', team: TEAM.NEUTRAL, capturable: true, pos: new THREE.Vector3(560, 0, 700) }
+      { id: 'HOME_BLUE', name: 'Blue Carrier', team: TEAM.BLUE, capturable: false, pos: new THREE.Vector3(-760, 0, 620) },
+      { id: 'HOME_RED', name: 'Red Carrier', team: TEAM.RED, capturable: false, pos: new THREE.Vector3(760, 0, -620) },
+      { id: 'P1', name: 'North Carrier', team: TEAM.NEUTRAL, capturable: true, pos: new THREE.Vector3(-560, 0, -700) },
+      { id: 'P2', name: 'South Carrier', team: TEAM.NEUTRAL, capturable: true, pos: new THREE.Vector3(560, 0, 700) }
     ];
 
     for (const sp of carrierSpecs) {

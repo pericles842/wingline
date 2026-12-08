@@ -174,7 +174,7 @@ export class GameEngine {
     // Blue Team: slot 0 is Player, slots 1..9 are allied bots
     for (let i = 0; i < WORLD.TEAM_SIZE; i++) {
       const isPlayer = i === 0;
-      const callsign = isPlayer ? this.playerName : `AZ-${String(i + 1).padStart(2, '0')}`;
+      const callsign = isPlayer ? this.playerName : `BL-${String(i + 1).padStart(2, '0')}`;
       const plane = new Aircraft({
         id: uid++,
         callsign,
@@ -190,7 +190,7 @@ export class GameEngine {
 
     // Red Team: 10 enemy bots
     for (let i = 0; i < WORLD.TEAM_SIZE; i++) {
-      const callsign = `RJ-${String(i + 1).padStart(2, '0')}`;
+      const callsign = `RD-${String(i + 1).padStart(2, '0')}`;
       const plane = new Aircraft({
         id: uid++,
         callsign,
@@ -207,15 +207,15 @@ export class GameEngine {
   _loadSavedName() {
     try {
       const raw = (localStorage.getItem('wingline_nick') || '').trim().slice(0, 16);
-      return raw || 'TÚ';
+      return raw || 'YOU';
     } catch {
-      return 'TÚ';
+      return 'YOU';
     }
   }
 
   _setPlayerName(raw) {
     const clean = String(raw || '').trim().slice(0, 16);
-    this.playerName = clean || 'TÚ';
+    this.playerName = clean || 'YOU';
     if (this.player) this.player.callsign = this.playerName;
     if (this.playerShip) this.playerShip.playerName = this.playerName;
     try {
@@ -297,7 +297,7 @@ export class GameEngine {
     this.world.setFreeMode(isFree);
     this.naval.setFreeMode(isFree, this.world);
     this.hud.setGameMode(this.gameMode);
-    this.hud.setPlayerNameInput(this.playerName === 'TÚ' ? '' : this.playerName);
+    this.hud.setPlayerNameInput(this.playerName === 'YOU' ? '' : this.playerName);
     this.tickets[TEAM.BLUE] = WORLD.START_TICKETS;
     this.tickets[TEAM.RED] = WORLD.START_TICKETS;
     this.freeKills[TEAM.BLUE] = 0;
@@ -320,7 +320,7 @@ export class GameEngine {
     this.renderer.toneMappingExposure = this.world.applyTheme(pick);
     this.effects.setNightMode(pick === 'night');
     this.hud.setHomeThemeLabel(THEMES[pick].label);
-    if (!initial) this.hud.showToast(`AMBIENTE: ${THEMES[pick].label}`, 2.6);
+    if (!initial) this.hud.showToast(`AMBIENCE: ${THEMES[pick].label}`, 2.6);
     this.weapons.clear();
     this.effects.clear();
     this.hud.hideMatchEnd();
@@ -419,8 +419,8 @@ export class GameEngine {
     }
     if (plane.isPlayer) {
       this.hud.pushBaseEventFeedback(
-        'SONAR ENJAMBRE',
-        found > 0 ? `${found} SUBMARINO${found > 1 ? 'S' : ''} DETECTADO${found > 1 ? 'S' : ''} · ${spec.duration}s` : 'SIN CONTACTOS EN EL ÁREA',
+        'SWARM SONAR',
+        found > 0 ? `${found} SUBMARINE${found > 1 ? 'S' : ''} DETECTED · ${spec.duration}s` : 'NO CONTACTS IN AREA',
         'base'
       );
     }
@@ -431,14 +431,14 @@ export class GameEngine {
     const playerTypeName =
       this.mode === 'naval' && this.playerShip
         ? this.playerShip.type === 'destroyer'
-          ? `Destructor (${this.playerShip.playerSeat === 'gunner' ? 'AA' : 'Cap.'})`
+          ? `Destroyer (${this.playerShip.playerSeat === 'gunner' ? 'AA' : 'Capt.'})`
           : this.playerShip.def.name
         : this.player.def.name;
 
     const entries = [
       {
         team: TEAM.BLUE,
-        callsign: this.playerName || 'TÚ',
+        callsign: this.playerName || 'YOU',
         unitName: playerTypeName,
         kills: this.playerStats.kills,
         assists: this.playerStats.assists,
@@ -503,7 +503,7 @@ export class GameEngine {
     const seat = unit === 'destroyer-gunner' ? 'gunner' : 'captain';
     const ship = this.naval.pickShipForPlayer(TEAM.BLUE, type, this.playerShip);
     if (!ship) {
-      this.hud.showToast('UNIDAD NO DISPONIBLE · ESPERA A QUE REAPAREZCA', 1.8);
+      this.hud.showToast('UNIT UNAVAILABLE · WAIT FOR RESPAWN', 1.8);
       return;
     }
     if (this.playerShip && this.playerShip !== ship) this._releaseShip();
@@ -528,16 +528,16 @@ export class GameEngine {
     this.hud.hideDeployOverlay();
     this.hud.setNavalMode(true);
     crazyGames.gameplayStart();
-    const seatLabel = type === 'destroyer' ? (seat === 'gunner' ? ' · ARTILLERO' : ' · CAPITÁN') : '';
+    const seatLabel = type === 'destroyer' ? (seat === 'gunner' ? ' · GUNNER' : ' · CAPTAIN') : '';
     const extraHint =
       type === 'destroyer' && seat === 'captain'
-        ? ' · TANQUE Y ESCOLTA · CLIC DER. ANDANADA · F CARGAS'
+        ? ' · TANK & ESCORT · RIGHT CLICK SALVO · F DEPTH CHARGES'
         : type === 'boat'
-          ? ' · CAPTURA BASES · F / CLIC DER. COHETES'
+          ? ' · CAPTURES BASES · F / RIGHT CLICK ROCKETS'
           : type === 'sub'
-            ? ' · ANTIBUQUE SIGILOSO · F / CLIC DER. SALVA DOBLE'
+            ? ' · STEALTH ANTI-SHIP · F / RIGHT CLICK TWIN SALVO'
             : '';
-    this.hud.showToast(`A BORDO: ${ship.def.name.toUpperCase()}${seatLabel}${extraHint}`, 2.1);
+    this.hud.showToast(`ABOARD: ${ship.def.name.toUpperCase()}${seatLabel}${extraHint}`, 2.1);
   }
 
   _applyNavalInput(dt) {
@@ -633,7 +633,7 @@ export class GameEngine {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.hud.setQualityLabel(this.fastMode, this._fpsValue);
-    this.hud.showToast(this.fastMode ? 'GRÁFICOS: RÁPIDO (MÁX. FPS)' : 'GRÁFICOS: ALTO', 1.6);
+    this.hud.showToast(this.fastMode ? 'GRAPHICS: FAST (MAX FPS)' : 'GRAPHICS: HIGH', 1.6);
     return this.fastMode;
   }
 
@@ -730,7 +730,7 @@ export class GameEngine {
       if (e.code === 'KeyI') {
         this.invertY = !this.invertY;
         this.hud.setInvertLabel(this.invertY);
-        this.hud.showToast(this.invertY ? 'EJE Y: INVERTIDO' : 'EJE Y: NORMAL', 1.4);
+        this.hud.showToast(this.invertY ? 'Y-AXIS: INVERTED' : 'Y-AXIS: NORMAL', 1.4);
         return;
       }
 
@@ -747,7 +747,7 @@ export class GameEngine {
 
       if (e.code === 'KeyN') {
         const wide = this.hud.toggleRadarZoom();
-        this.hud.showToast(wide ? 'MINIMAPA: VISTA COMPLETA' : 'MINIMAPA: ZOOM TÁCTICO', 1.3);
+        this.hud.showToast(wide ? 'MINIMAP: FULL VIEW' : 'MINIMAP: TACTICAL ZOOM', 1.3);
         return;
       }
 
@@ -1078,8 +1078,8 @@ export class GameEngine {
       if (extra?.source?.isPlayer && teamId === TEAM.BLUE) {
         this.sound.playCaptureTick(3);
         this.hud.pushBaseEventFeedback(
-          `PASADA ${carrier.name.toUpperCase()}`,
-          `+${Math.round((extra.delta || 0.22) * 100)}% CAPTURA`,
+          `FLYBY ${carrier.name.toUpperCase()}`,
+          `+${Math.round((extra.delta || 0.22) * 100)}% CAPTURE`,
           'base'
         );
       }
@@ -1088,11 +1088,11 @@ export class GameEngine {
 
     if (eventType === 'neutralized') {
       if (prevOwner === TEAM.BLUE) {
-        this.hud.showToast(`${carrier.name.toUpperCase()} NEUTRALIZADO · RECARGA PERDIDA`, 2.2);
+        this.hud.showToast(`${carrier.name.toUpperCase()} NEUTRALIZED · RESUPPLY LOST`, 2.2);
       } else if (this.player.alive && carrier.hasAircraftPresence(this.player.id).active) {
         this.hud.pushBaseEventFeedback(
-          `${carrier.name.toUpperCase()} NEUTRALIZADO`,
-          'SIGUE PARA CAPTURAR RECARGA',
+          `${carrier.name.toUpperCase()} NEUTRALIZED`,
+          'HOLD TO CAPTURE RESUPPLY',
           'base'
         );
       }
@@ -1108,18 +1108,18 @@ export class GameEngine {
       if (friendly) {
         if (this.player.alive && carrier.hasAircraftPresence(this.player.id).active) {
           this.hud.pushBaseEventFeedback(
-            `${carrier.name.toUpperCase()} CAPTURADO`,
-            'NUEVO PUNTO DE RECARGA Y VIDA ACTIVO',
+            `${carrier.name.toUpperCase()} CAPTURED`,
+            'NEW REPAIR & RESUPPLY POINT ACTIVE',
             'base'
           );
         } else {
           this.hud.showToast(
-            `AZUL CAPTURÓ ${carrier.name.toUpperCase()} · NUEVO PUNTO DE RECARGA`,
+            `BLUE CAPTURED ${carrier.name.toUpperCase()} · NEW RESUPPLY POINT`,
             2.4
           );
         }
       } else {
-        this.hud.showToast(`ROJO CAPTURÓ ${carrier.name.toUpperCase()}`, 2.2);
+        this.hud.showToast(`RED CAPTURED ${carrier.name.toUpperCase()}`, 2.2);
       }
     }
   }
@@ -1144,10 +1144,10 @@ export class GameEngine {
         const pct = Math.max(1, Math.round(extra.delta * 100));
         if (extra.reason === 'flyby') {
           this.sound.playCaptureTick(3);
-          this.hud.pushBaseEventFeedback(`PASADA BASE ${base.id}`, `+${pct}% CAPTURA`, 'base');
+          this.hud.pushBaseEventFeedback(`BASE ${base.id} FLYBY`, `+${pct}% CAPTURE`, 'base');
         } else if (extra.reason === 'kill') {
           this.sound.playCaptureTick(2);
-          this.hud.pushBaseEventFeedback(`DOMINIO BASE ${base.id}`, `+${pct}% POR DERRIBO`, 'base');
+          this.hud.pushBaseEventFeedback(`BASE ${base.id} CONTROL`, `+${pct}% KILL BONUS`, 'base');
         }
       }
       return;
@@ -1156,7 +1156,7 @@ export class GameEngine {
     if (eventType === 'neutralized') {
       this._drainTickets(prevOwner, WORLD.NEUTRALIZE_TICKET_LOSS);
       if (prevOwner === TEAM.BLUE) {
-        this.hud.showToast(`BASE ${base.id} NEUTRALIZADA · PERDIMOS ${base.perk.short}`, 2.1);
+        this.hud.showToast(`BASE ${base.id} NEUTRALIZED · LOST ${base.perk.short}`, 2.1);
       } else if (playerActive) {
         const dx = activeUnit.position.x - base.position.x;
         const dz = activeUnit.position.z - base.position.z;
@@ -1165,8 +1165,8 @@ export class GameEngine {
           dx * dx + dz * dz <= WORLD.BASE_KILL_CAPTURE_RADIUS * WORLD.BASE_KILL_CAPTURE_RADIUS;
         if (nearBase) {
           this.hud.pushBaseEventFeedback(
-            `BASE ${base.id} NEUTRALIZADA`,
-            `-${WORLD.NEUTRALIZE_TICKET_LOSS} TICKETS RIVAL`,
+            `BASE ${base.id} NEUTRALIZED`,
+            `-${WORLD.NEUTRALIZE_TICKET_LOSS} ENEMY TICKETS`,
             'base'
           );
         }
@@ -1199,17 +1199,17 @@ export class GameEngine {
           );
         } else {
           this.hud.showToast(
-            `AZUL CAPTURÓ ${base.id} (${base.perk.short} ACTIVO) · -${WORLD.CAPTURE_TICKET_LOSS} RIVAL`,
+            `BLUE CAPTURED ${base.id} (${base.perk.short} ACTIVE) · -${WORLD.CAPTURE_TICKET_LOSS} ENEMY`,
             2.4
           );
         }
       } else if (friendly) {
         this.hud.showToast(
-          `AZUL CAPTURÓ ${base.id} (${base.perk.short} ACTIVO) · -${WORLD.CAPTURE_TICKET_LOSS} RIVAL`,
+          `BLUE CAPTURED ${base.id} (${base.perk.short} ACTIVE) · -${WORLD.CAPTURE_TICKET_LOSS} ENEMY`,
           2.4
         );
       } else {
-        this.hud.showToast(`ROJO CAPTURÓ BASE ${base.id} (${base.name.toUpperCase()})`, 2.2);
+        this.hud.showToast(`RED CAPTURED BASE ${base.id} (${base.name.toUpperCase()})`, 2.2);
       }
     }
   }
@@ -1249,8 +1249,8 @@ export class GameEngine {
       if (attacker && attacker.isPlayer) {
         const shockPct = Math.round(WORLD.BASE_TURRET_CAPTURE_SHOCK * 100);
         this.hud.pushBaseEventFeedback(
-          `AA BASE ${base.id} DESTRUIDA`,
-          `-${shockPct}% CONTROL + CAPTURA x1.35`,
+          `BASE ${base.id} AA DESTROYED`,
+          `-${shockPct}% CONTROL + CAPTURE x1.35`,
           'turret'
         );
       }
@@ -1440,8 +1440,8 @@ export class GameEngine {
         if (attacker.boostEnergy >= 0.25) attacker.boostExhausted = false;
         if (attacker.isPlayer) {
           this.hud.pushBaseEventFeedback(
-            'FRENESÍ DE COMBATE',
-            `MISILES -${kr.cooldownReduce}s · +${Math.round(kr.boostGain * 100)}% IMPULSO`,
+            'COMBAT FRENZY',
+            `MISSILES -${kr.cooldownReduce}s · +${Math.round(kr.boostGain * 100)}% BOOST`,
             'base'
           );
         }
@@ -1762,8 +1762,8 @@ export class GameEngine {
 
             if (kind === 'drones' && meta) {
               this.hud.pushBaseEventFeedback(
-                `ESCUADRÓN DE ${meta.count} DRONES`,
-                'DISPARA PARA DESIGNAR OBJETIVO',
+                `${meta.count}-DRONE SQUAD DEPLOYED`,
+                'FIRE TO DESIGNATE TARGET',
                 'base'
               );
             }
@@ -1782,9 +1782,9 @@ export class GameEngine {
           if (!plane.isPlayer) return;
           if (evt === 'ready') {
             this.sound.playSecondary('repair');
-            this.hud.showToast('AVIÓN REPARADO Y REARMADO · DESPEGANDO', 2.0);
+            this.hud.showToast('AIRCRAFT REPAIRED & REARMED · TAKING OFF', 2.0);
           } else if (evt === 'abort') {
-            this.hud.showToast('DESPEGUE ANTICIPADO', 1.4);
+            this.hud.showToast('EARLY TAKEOFF', 1.4);
           }
         },
         onCrash: (plane) => {
@@ -1817,10 +1817,10 @@ export class GameEngine {
           isPlayer: false,
           isTurret: true,
           team: enemyTeam,
-          callsign: enemyTeam === TEAM.BLUE ? 'AA AZUL' : 'AA ROJO',
+          callsign: enemyTeam === TEAM.BLUE ? 'BLUE AA' : 'RED AA',
           position: enemySupply ? enemySupply.position.clone() : a.position.clone(),
           kills: 0,
-          def: { name: 'Antiaérea' }
+          def: { name: 'Anti-Air' }
         };
         this.effects.spawnHitSparks(a.position);
         this._handleDamage(flakOwner, a, 12, a.position);
@@ -1845,8 +1845,8 @@ export class GameEngine {
         if (plane.isPlayer) {
           this.sound.playCaptureTick(2);
           this.hud.pushBaseEventFeedback(
-            'RADAR ENJAMBRE',
-            `SUBMARINO DETECTADO · ${duration}s`,
+            'SWARM RADAR',
+            `SUBMARINE SPOTTED · ${duration}s`,
             'base'
           );
         }
@@ -1854,7 +1854,7 @@ export class GameEngine {
       onAirResupply: (plane) => {
         if (!plane.isPlayer) return;
         this.sound.playCaptureTick(2);
-        this.hud.pushBaseEventFeedback('DESTRUCTOR ALIADO', '+1 MUNICIÓN ESPECIAL · REPARANDO', 'base');
+        this.hud.pushBaseEventFeedback('ALLIED DESTROYER', '+1 SPECIAL AMMO · REPAIRING', 'base');
       },
       onNavalRecoil: (amount) => {
         this.shakeTime = Math.max(this.shakeTime, 0.14);
@@ -1940,8 +1940,8 @@ export class GameEngine {
           this.sound.playTacticalAlert(holder === TEAM.RED);
           this.hud.showToast(
             holder === TEAM.BLUE
-              ? `DOMINIO TOTAL AZUL · MANTÉN ${WORLD.TOTAL_DOMINATION_TIME}s`
-              : `DOMINIO TOTAL ROJO · ¡ROMPE UNA BASE EN ${WORLD.TOTAL_DOMINATION_TIME}s!`,
+              ? `BLUE TOTAL DOMINATION · HOLD ${WORLD.TOTAL_DOMINATION_TIME}s`
+              : `RED TOTAL DOMINATION · BREAK A BASE IN ${WORLD.TOTAL_DOMINATION_TIME}s!`,
             2.8
           );
         } else {
@@ -1953,7 +1953,7 @@ export class GameEngine {
       } else if (this.dominationTeam !== TEAM.NEUTRAL) {
         this.dominationTeam = TEAM.NEUTRAL;
         this.dominationTimer = WORLD.TOTAL_DOMINATION_TIME;
-        this.hud.showToast('DOMINIO TOTAL INTERRUMPIDO', 1.8);
+        this.hud.showToast('TOTAL DOMINATION BROKEN', 1.8);
       }
 
       // Final Phase (< 60 tickets on either side)
@@ -1964,7 +1964,7 @@ export class GameEngine {
       ) {
         this.finalPhase = true;
         this.sound.playTacticalAlert(true);
-        this.hud.showToast('FASE FINAL · REAPARICIÓN ACELERADA', 2.4);
+        this.hud.showToast('FINAL PHASE · FAST RESPAWN', 2.4);
       }
 
       // Ticket depletion victory

@@ -11,8 +11,8 @@ import { mergeColoredBoxes } from './voxelBuilder.js';
 export const SHIP_TYPES = {
   destroyer: {
     id: 'destroyer',
-    name: 'Destructor',
-    role: 'Tanque · Escolta',
+    name: 'Destroyer',
+    role: 'Tank · Escort',
     hp: 700,
     length: 46,
     beam: 9,
@@ -48,8 +48,8 @@ export const SHIP_TYPES = {
   },
   boat: {
     id: 'boat',
-    name: 'Barco',
-    role: 'Asalto · Captura',
+    name: 'Patrol Boat',
+    role: 'Assault · Capture',
     hp: 210,
     length: 25,
     beam: 6,
@@ -78,8 +78,8 @@ export const SHIP_TYPES = {
   },
   sub: {
     id: 'sub',
-    name: 'Submarino',
-    role: 'Cazador · Antibuque',
+    name: 'Submarine',
+    role: 'Hunter · Anti-Ship',
     hp: 145,
     length: 31,
     beam: 5,
@@ -494,9 +494,9 @@ export class Ship {
     this.isShip = true;
     this.isPlayer = false;
     this.playerSeat = null; // 'captain' | 'gunner'
-    const tag = team === TEAM.BLUE ? 'AZ' : 'RJ';
+    const tag = team === TEAM.BLUE ? 'BL' : 'RD';
     this.baseCallsign =
-      type === 'destroyer' ? `${tag}-DESTRUCTOR` : type === 'boat' ? `${tag}-BARCO ${index + 1}` : `${tag}-SUB ${index + 1}`;
+      type === 'destroyer' ? `${tag}-DESTROYER` : type === 'boat' ? `${tag}-BOAT ${index + 1}` : `${tag}-SUB ${index + 1}`;
 
     this.position = new THREE.Vector3();
     this.velocity = new THREE.Vector3();
@@ -580,7 +580,7 @@ export class Ship {
   }
 
   get callsign() {
-    return this.isPlayer ? this.playerName || 'TÚ' : this.baseCallsign;
+    return this.isPlayer ? this.playerName || 'YOU' : this.baseCallsign;
   }
 
   _build(scene) {

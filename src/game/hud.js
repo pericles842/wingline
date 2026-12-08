@@ -196,10 +196,10 @@ export class HUD {
       if (!info) continue;
       if (info.alive <= 0) {
         btn.disabled = true;
-        if (slot) slot.textContent = `HUNDIDO · ${Math.ceil(info.wait)}s`;
+        if (slot) slot.textContent = `SUNK · ${Math.ceil(info.wait)}s`;
       } else {
         btn.disabled = lockSeconds > 0;
-        if (slot) slot.textContent = lockSeconds > 0 ? `ESPERA ${Math.ceil(lockSeconds)}s` : `${info.alive} / ${info.total} A FLOTE`;
+        if (slot) slot.textContent = lockSeconds > 0 ? `WAIT ${Math.ceil(lockSeconds)}s` : `${info.alive} / ${info.total} AFLOAT`;
       }
       if (type === 'destroyer') {
         for (const sb of this.seatButtons) sb.disabled = btn.disabled;
@@ -253,29 +253,29 @@ export class HUD {
 
     if (ship.type !== 'boat') {
       this.elZoneStatus.textContent =
-        activeBase.owner === TEAM.BLUE ? `ALIADA · ${activeBase.perk.short}` : 'NO CAPTURA · SOLO BARCOS Y AVIONES';
+        activeBase.owner === TEAM.BLUE ? `FRIENDLY · ${activeBase.perk.short}` : 'NO CAPTURE · BOATS & PLANES ONLY';
       this.elZoneStatus.style.color = activeBase.owner === TEAM.BLUE ? 'var(--teal)' : 'var(--amber)';
       this.elZoneBarFill.style.width = `${Math.abs(activeBase.progress) * 100}%`;
       this.elZoneBarFill.style.background = activeBase.progress >= 0 ? 'var(--blue)' : 'var(--red)';
       if (this.elZoneSub) {
         this._setZoneSubHtml(
-          `<span>AZUL ${activeBase.blueCount} vs ${activeBase.redCount} ROJO</span><span>ESCOLTA LA ZONA PARA TUS BARCOS Y AVIONES</span>`
+          `<span>BLUE ${activeBase.blueCount} vs ${activeBase.redCount} RED</span><span>ESCORT THE ZONE FOR YOUR BOATS & AIRCRAFT</span>`
         );
       }
       return;
     }
 
     if (activeBase.contested) {
-      this.elZoneStatus.textContent = 'EN DISPUTA';
+      this.elZoneStatus.textContent = 'CONTESTED';
       this.elZoneStatus.style.color = 'var(--amber)';
     } else if (activeBase.owner === TEAM.BLUE && activeBase.progress >= 0.99) {
-      this.elZoneStatus.textContent = `ALIADA · ${activeBase.perk.short}`;
+      this.elZoneStatus.textContent = `FRIENDLY · ${activeBase.perk.short}`;
       this.elZoneStatus.style.color = 'var(--teal)';
     } else if (activeBase.capturingTeam === TEAM.BLUE) {
-      this.elZoneStatus.textContent = activeBase.owner === TEAM.RED ? 'NEUTRALIZANDO' : 'CAPTURANDO';
+      this.elZoneStatus.textContent = activeBase.owner === TEAM.RED ? 'NEUTRALIZING' : 'CAPTURING';
       this.elZoneStatus.style.color = 'var(--blue)';
     } else {
-      this.elZoneStatus.textContent = 'ZONA ENEMIGA';
+      this.elZoneStatus.textContent = 'ENEMY ZONE';
       this.elZoneStatus.style.color = 'var(--red)';
     }
     this.elZoneBarFill.style.width = `${Math.abs(activeBase.progress) * 100}%`;
@@ -283,10 +283,10 @@ export class HUD {
     if (this.elZoneSub) {
       const boatPerk =
         activeBase.owner === TEAM.BLUE && !activeBase.contested
-          ? 'REPARANDO CASCO EN BASE'
-          : 'PRESIÓN EN BASE · COHETES +35%';
+          ? 'REPAIRING HULL AT BASE'
+          : 'BASE PRESSURE · ROCKETS +35%';
       this._setZoneSubHtml(
-        `<span>AZUL ${activeBase.blueCount} vs ${activeBase.redCount} ROJO</span><span>${boatPerk}</span>`
+        `<span>BLUE ${activeBase.blueCount} vs ${activeBase.redCount} RED</span><span>${boatPerk}</span>`
       );
     }
   }
@@ -312,7 +312,7 @@ export class HUD {
       }
       pct = mains ? ready / mains : 1;
       if (pct >= 0.98) return;
-      text = 'RECARGA';
+      text = 'RELOAD';
     }
 
     const cx = THREE.MathUtils.clamp(mousePos ? mousePos.x : this.width * 0.5, 22, this.width - 22);
@@ -341,104 +341,104 @@ export class HUD {
     const bar = (label, pct, color, right) => gauges.push({ label, pct, color, right });
     const badge = (text, color) => badges.push({ text, color });
 
-    bar('CASCO', ship.hp / ship.maxHp, ship.hp < ship.maxHp * 0.35 ? '#ff5c5c' : '#ffffff', `${Math.ceil(ship.hp)} / ${ship.maxHp}`);
+    bar('HULL', ship.hp / ship.maxHp, ship.hp < ship.maxHp * 0.35 ? '#ff5c5c' : '#ffffff', `${Math.ceil(ship.hp)} / ${ship.maxHp}`);
     const thr = ship.controls.throttle;
     bar(
-      'MÁQUINAS',
+      'ENGINES',
       Math.abs(thr),
       ship.boosting ? '#ffd43b' : thr < 0 ? '#ffa94d' : '#4dabf7',
-      ship.boosting ? 'TURBO' : thr < -0.05 ? 'ATRÁS' : thr > 0.95 ? 'A TODA MÁQUINA' : thr > 0.05 ? `${Math.round(thr * 100)}%` : 'PARADO · X'
+      ship.boosting ? 'TURBO' : thr < -0.05 ? 'REVERSE' : thr > 0.95 ? 'FULL AHEAD' : thr > 0.05 ? `${Math.round(thr * 100)}%` : 'STOP · X'
     );
 
     if (ship.type === 'sub') {
       const t = ship.def.torpedo.reload;
-      bar('TORPEDO', 1 - ship.torpReload / t, '#74c0fc', ship.torpReload <= 0.05 ? 'LISTO · CLIC' : `${ship.torpReload.toFixed(1)}s`);
+      bar('TORPEDO', 1 - ship.torpReload / t, '#74c0fc', ship.torpReload <= 0.05 ? 'READY · CLICK' : `${ship.torpReload.toFixed(1)}s`);
       const st = ship.def.torpedo.salvoReload;
       bar(
-        'SALVA DOBLE',
+        'TWIN SALVO',
         1 - ship.abilityReload / st,
         '#ffd43b',
-        ship.abilityReload <= 0.05 ? 'LISTO · F / CLIC DER.' : `${ship.abilityReload.toFixed(1)}s`
+        ship.abilityReload <= 0.05 ? 'READY · F / R-CLICK' : `${ship.abilityReload.toFixed(1)}s`
       );
       bar(
-        ship.submerged ? 'SUMERGIDO · OXÍGENO' : 'SUPERFICIE · OXÍGENO',
+        ship.submerged ? 'DIVED · OXYGEN' : 'SURFACE · OXYGEN',
         ship.oxygen,
         ship.oxygen < 0.25 ? '#ff5c5c' : '#74c0fc',
-        ship.wantDive ? 'SHIFT EMERGER' : 'SHIFT SUMERGIR'
+        ship.wantDive ? 'SHIFT SURFACE' : 'SHIFT DIVE'
       );
       const hidden = ship.revealTimer <= 0;
       const statusCol = hidden ? '#74c0fc' : ship.revealReason === 'attack' ? '#ffd43b' : '#ff6b6b';
       const statusTxt = hidden
         ? ship.submerged
-          ? 'SUMERGIDO · INVISIBLE E INMUNE'
-          : 'OCULTO · INVISIBLE AL ENEMIGO'
+          ? 'DIVED · HIDDEN & IMMUNE'
+          : 'STEALTH · HIDDEN FROM ENEMY'
         : ship.revealReason === 'attack'
-          ? `VISIBLE AL ATACAR · ${ship.revealTimer.toFixed(1)}s`
+          ? `REVEALED BY ATTACK · ${ship.revealTimer.toFixed(1)}s`
           : ship.revealReason === 'radar'
-            ? `DETECTADO POR ENJAMBRE · ${ship.revealTimer.toFixed(1)}s`
-            : `DETECTADO POR SONAR · ${ship.revealTimer.toFixed(1)}s`;
+            ? `SPOTTED BY SWARM · ${ship.revealTimer.toFixed(1)}s`
+            : `SPOTTED BY SONAR · ${ship.revealTimer.toFixed(1)}s`;
       badge(statusTxt, statusCol);
     } else if (isGunner) {
       const heat = ship.aaHeat || 0;
       const over = !!ship.aaOverheated;
       bar(
-        'CALOR AA',
+        'AA HEAT',
         heat,
         over || heat > 0.8 ? '#ff3b1f' : heat > 0.5 ? '#ffa94d' : '#ffd43b',
-        over ? 'SOBRECALENTADA' : `${Math.round(heat * 100)}% · CLIC`
+        over ? 'OVERHEATED' : `${Math.round(heat * 100)}% · CLICK`
       );
     } else if (ship.type === 'destroyer') {
       const turboCol = ship.boostExhausted ? '#ff8787' : '#ffd43b';
       const turboTxt = ship.boostExhausted
-        ? 'ENFRIANDO'
+        ? 'COOLING'
         : ship.boosting
-          ? 'ACTIVO'
+          ? 'ACTIVE'
           : ship.boostEnergy < 0.99 && ship.boostRegenDelay <= 0
-            ? 'RECARGANDO'
-            : 'SHIFT IMPULSO';
+            ? 'RECHARGING'
+            : 'SHIFT BOOST';
       bar('TURBO', ship.boostEnergy, turboCol, turboTxt);
       const salvoMax = ship.def.salvo.reload;
       bar(
-        'ANDANADA PESADA',
+        'HEAVY SALVO',
         1 - ship.abilityReload / salvoMax,
         '#ff922b',
-        ship.abilityReload <= 0.05 ? 'LISTA · CLIC DER.' : `${ship.abilityReload.toFixed(1)}s`
+        ship.abilityReload <= 0.05 ? 'READY · R-CLICK' : `${ship.abilityReload.toFixed(1)}s`
       );
       const depMax = ship.def.depth.reload;
       bar(
-        'CARGAS ANTISUB',
+        'DEPTH CHARGES',
         1 - ship.depthReload / depMax,
         '#74c0fc',
-        ship.depthReload <= 0.05 ? 'LISTAS · F' : `${ship.depthReload.toFixed(1)}s`
+        ship.depthReload <= 0.05 ? 'READY · F' : `${ship.depthReload.toFixed(1)}s`
       );
       if (ship.escortedCount > 0) {
-        badge(`ESCOLTA ACTIVA · ${ship.escortedCount} BARCO(S) -25% DAÑO`, '#74c0fc');
+        badge(`ESCORT ACTIVE · ${ship.escortedCount} BOAT(S) -25% DMG`, '#74c0fc');
       } else {
-        badge('BLINDAJE TANQUE · PROTEGE BARCOS CERCANOS', 'rgba(255,255,255,0.72)');
+        badge('HEAVY ARMOR · SHIELDS NEARBY BOATS', 'rgba(255,255,255,0.72)');
       }
     } else {
       const turboCol = ship.boostExhausted ? '#ff8787' : '#ffd43b';
       const turboTxt = ship.boostExhausted
-        ? 'ENFRIANDO'
+        ? 'COOLING'
         : ship.boosting
-          ? 'ACTIVO'
+          ? 'ACTIVE'
           : ship.boostEnergy < 0.99 && ship.boostRegenDelay <= 0
-            ? 'RECARGANDO'
-            : 'SHIFT IMPULSO';
+            ? 'RECHARGING'
+            : 'SHIFT BOOST';
       bar('TURBO', ship.boostEnergy, turboCol, turboTxt);
       const rMax = ship.def.rockets.reload;
       bar(
-        '4 COHETES NAVALES',
+        '4 NAVAL ROCKETS',
         ship.rocketQueue > 0 ? 1 : 1 - ship.abilityReload / rMax,
         '#ff922b',
         ship.rocketQueue > 0
-          ? 'DISPARANDO'
+          ? 'FIRING'
           : ship.abilityReload <= 0.05
-            ? 'LISTO · F / CLIC DER.'
+            ? 'READY · F / R-CLICK'
             : `${ship.abilityReload.toFixed(1)}s`
       );
       if (ship.escortShielded) {
-        badge('ESCOLTADO POR DESTRUCTOR · -25% DAÑO', '#74c0fc');
+        badge('DESTROYER ESCORT · -25% DMG', '#74c0fc');
       }
     }
     this._renderShipGauges(ctx, ship, isGunner, gauges, badges);
@@ -475,11 +475,11 @@ export class HUD {
     const seat =
       ship.type === 'destroyer'
         ? isGunner
-          ? ' · ARTILLERO'
-          : ' · TANQUE'
+          ? ' · AA GUNNER'
+          : ' · TANK'
         : ship.type === 'boat'
-          ? ' · CAPTURA'
-          : ' · ANTIBUQUE';
+          ? ' · CAPTURE'
+          : ' · ANTI-SHIP';
     ctx.font = '700 11px ui-monospace, Consolas, monospace';
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
@@ -487,7 +487,7 @@ export class HUD {
     ctx.fillText(`${ship.def.name.toUpperCase()}${seat}`, x + 12, y + 10);
     ctx.textAlign = 'right';
     ctx.fillStyle = ship.boosting ? '#ffd43b' : 'rgba(255,255,255,0.75)';
-    ctx.fillText(`${Math.round(Math.abs(ship.speed) * 1.94)} NUDOS`, x + w - 12, y + 10);
+    ctx.fillText(`${Math.round(Math.abs(ship.speed) * 1.94)} KTS`, x + w - 12, y + 10);
 
     const ring = (cx, cy, r, lw, pct, color) => {
       // Instrument disc behind the arc
@@ -703,7 +703,7 @@ export class HUD {
   }
 
   setInvertLabel(inverted) {
-    if (this.elBtnInvert) this.elBtnInvert.textContent = inverted ? 'Invertido' : 'Normal';
+    if (this.elBtnInvert) this.elBtnInvert.textContent = inverted ? 'Inverted' : 'Normal';
   }
 
   setMuteLabel(muted) {
@@ -717,7 +717,7 @@ export class HUD {
   }
 
   setHomeThemeLabel(label) {
-    if (this.elHomeThemeBadge) this.elHomeThemeBadge.textContent = `AMBIENTE: ${label}`;
+    if (this.elHomeThemeBadge) this.elHomeThemeBadge.textContent = `AMBIENCE: ${label}`;
   }
 
   setGameMode(mode) {
@@ -730,8 +730,8 @@ export class HUD {
     this.elBtnUnitBack?.classList.toggle('hidden', this.freeMode);
     if (this.elScoreboardSubtitle) {
       this.elScoreboardSubtitle.textContent = this.freeMode
-        ? 'MODO LIBRE · 10 vs 10 · BAJAS Y ASISTENCIAS'
-        : `CONQUISTA ${WORLD.START_TICKETS} · 4 BASES · DOMINIO ${WORLD.TOTAL_DOMINATION_TIME}s`;
+        ? 'FREE MODE · 10v10 · KILLS & ASSISTS'
+        : `CONQUEST ${WORLD.START_TICKETS} · 4 BASES · DOMINATION ${WORLD.TOTAL_DOMINATION_TIME}s`;
     }
     this._ioRankKey = '';
     if (!this.freeMode) {
@@ -746,7 +746,7 @@ export class HUD {
       btn.classList.toggle('active', btn.dataset.mode === this.selectedGameMode);
     }
     if (this.elBtnHomePlayLabel) {
-      this.elBtnHomePlayLabel.textContent = 'JUGAR';
+      this.elBtnHomePlayLabel.textContent = 'PLAY';
     }
   }
 
@@ -811,11 +811,11 @@ export class HUD {
       this.elDonateBinanceIdRow.classList.remove('hidden');
       this.elBtnCopyBinanceId.addEventListener('click', () => {
         navigator.clipboard?.writeText(binanceId).catch(() => {});
-        this.elBtnCopyBinanceId.textContent = '¡COPIADO!';
+        this.elBtnCopyBinanceId.textContent = 'COPIED!';
         this.elBtnCopyBinanceId.classList.add('is-copied');
         clearTimeout(this.elBtnCopyBinanceId._t);
         this.elBtnCopyBinanceId._t = setTimeout(() => {
-          this.elBtnCopyBinanceId.textContent = 'COPIAR ID';
+          this.elBtnCopyBinanceId.textContent = 'COPY ID';
           this.elBtnCopyBinanceId.classList.remove('is-copied');
         }, 1800);
       });
@@ -832,7 +832,7 @@ export class HUD {
 
   setQualityLabel(fastMode, fps = 60) {
     if (this.elHudFps) this.elHudFps.textContent = `${fps} FPS`;
-    if (this.elBtnQuality) this.elBtnQuality.textContent = fastMode ? 'Rápido' : 'Alto';
+    if (this.elBtnQuality) this.elBtnQuality.textContent = fastMode ? 'Fast' : 'High';
   }
 
   toggleRadarZoom() {
@@ -867,15 +867,15 @@ export class HUD {
     this.selectedSpawnMode = mode === 'baseB' && this.canForwardSpawnNow ? 'baseB' : 'carrier';
     if (this.elSpawnName) {
       this.elSpawnName.textContent =
-        this.selectedSpawnMode === 'baseB' ? 'BASE C · FORTALEZA' : 'PORTAAVIONES';
+        this.selectedSpawnMode === 'baseB' ? 'BASE C · FORTRESS' : 'CARRIER';
     }
     if (this.elSpawnHint) {
       this.elSpawnHint.textContent =
         this.selectedSpawnMode === 'baseB'
-          ? 'Despliegue directo en el centro'
+          ? 'Direct forward spawn in the center'
           : this.canForwardSpawnNow
-          ? 'Base C disponible con ‹ ›'
-          : 'Captura Base C para despliegue avanzado';
+          ? 'Base C available with ‹ ›'
+          : 'Capture Base C to unlock forward spawn';
     }
   }
 
@@ -900,18 +900,18 @@ export class HUD {
 
     if (mode === 'respawn' && countdown > 0) {
       this.elDeployStatus.classList.remove('hidden');
-      this.elDeployStatus.textContent = `DERRIBADO · REAPARICIÓN EN ${countdown.toFixed(1)}s`;
+      this.elDeployStatus.textContent = `SHOT DOWN · RESPAWN IN ${countdown.toFixed(1)}s`;
       this.elBtnDeploy.disabled = true;
-      setBtnText(`ESPERANDO ${Math.ceil(countdown)}s`);
+      setBtnText(`WAITING ${Math.ceil(countdown)}s`);
     } else if (mode === 'pause') {
       this.elDeployStatus.classList.remove('hidden');
-      this.elDeployStatus.textContent = 'EN PAUSA · LA BATALLA CONTINÚA';
+      this.elDeployStatus.textContent = 'PAUSED · BATTLE CONTINUES';
       this.elBtnDeploy.disabled = false;
-      setBtnText('CONTINUAR');
+      setBtnText('RESUME');
     } else {
       this.elDeployStatus.classList.add('hidden');
       this.elBtnDeploy.disabled = false;
-      setBtnText('DESPEGAR');
+      setBtnText('LAUNCH');
     }
   }
 
@@ -936,14 +936,14 @@ export class HUD {
     if (this.elEndKicker) {
       this.elEndKicker.textContent =
         reason === 'domination'
-          ? 'VICTORIA POR DOMINIO TOTAL (4 BASES)'
-          : 'VICTORIA POR AGOTAMIENTO DE REFUERZOS';
+          ? 'TOTAL DOMINATION VICTORY (4 BASES)'
+          : 'VICTORY BY TICKET DEPLETION';
     }
-    this.elEndTitle.textContent = blueWon ? 'Victoria del Equipo Azul' : 'Victoria del Equipo Rojo';
+    this.elEndTitle.textContent = blueWon ? 'Blue Team Victory' : 'Red Team Victory';
     this.elEndTitle.style.color = blueWon ? 'var(--blue)' : 'var(--red)';
     this.elEndScoreline.textContent = `${Math.ceil(tickets[TEAM.BLUE])} — ${Math.ceil(tickets[TEAM.RED])}`;
     this.elEndStats.innerHTML = `
-      Derribos: <strong>${player.kills}</strong> · Asistencias: <strong>${player.assists || 0}</strong> · Caídas: <strong>${player.deaths}</strong> · Bases: <strong>${player.captures}</strong> · Torretas AA: <strong>${player.turretsDestroyed || 0}</strong>
+      Kills: <strong>${player.kills}</strong> · Assists: <strong>${player.assists || 0}</strong> · Deaths: <strong>${player.deaths}</strong> · Captures: <strong>${player.captures}</strong> · AA Turrets: <strong>${player.turretsDestroyed || 0}</strong>
     `;
   }
 
@@ -1003,17 +1003,17 @@ export class HUD {
   pushElimination({ callsign, streak = 1 }) {
     const streakLabel =
       streak === 2
-        ? 'DOBLE BAJA'
+        ? 'DOUBLE KILL'
         : streak === 3
-        ? 'TRIPLE BAJA'
+        ? 'TRIPLE KILL'
         : streak >= 4
-        ? `RACHA ×${streak}`
+        ? `STREAK ×${streak}`
         : '';
 
     const html = `
       <span class="elim-pip"></span>
       <div class="elim-main">
-        <span class="elim-tag">ELIMINADO</span>
+        <span class="elim-tag">ELIMINATED</span>
         <span class="elim-name">${this._esc(callsign)}</span>
         ${streakLabel ? `<span class="elim-streak">${streakLabel}</span>` : ''}
       </div>
@@ -1039,7 +1039,7 @@ export class HUD {
     const html = `
       <span class="elim-pip"></span>
       <div class="elim-main">
-        <span class="elim-tag">ASISTENCIA</span>
+        <span class="elim-tag">ASSIST</span>
         <span class="elim-name">${this._esc(callsign)}</span>
       </div>
     `;
@@ -1065,7 +1065,7 @@ export class HUD {
       const deaths = u.deaths || 0;
       const score = kills * 100 + assists * 50;
       pilots.push({
-        callsign: u.callsign || 'PILOTO',
+        callsign: u.callsign || 'PILOT',
         team: u.team,
         isPlayer: !!u.isPlayer,
         kills,
@@ -1143,11 +1143,11 @@ export class HUD {
     el.innerHTML = `
       <span class="elim-pip"></span>
       <div class="elim-main">
-        <span class="elim-tag">BASE CAPTURADA</span>
+        <span class="elim-tag">BASE CAPTURED</span>
         <span class="elim-name">${baseId} · ${baseName.toUpperCase()}</span>
         ${perkLabel ? `<span class="elim-meta">+${perkLabel}</span>` : ''}
       </div>
-      <span class="elim-pts">-${ticketShock} RIVAL</span>
+      <span class="elim-pts">-${ticketShock} ENEMY</span>
     `;
     this._pushElimRow({ el, ttl: 2.8, fading: false, kind: 'capture' });
   }
@@ -1200,7 +1200,7 @@ export class HUD {
   pushKillfeed(attacker, victim) {
     const aCls = attacker && attacker.team === TEAM.BLUE ? 'kf-blue' : 'kf-red';
     const vCls = victim.team === TEAM.BLUE ? 'kf-blue' : 'kf-red';
-    const aName = attacker ? this._esc(attacker.callsign) : 'TERRENO';
+    const aName = attacker ? this._esc(attacker.callsign) : 'TERRAIN';
     const vName = this._esc(victim.callsign);
     const html = `<span class="${aCls}">${aName}</span><span class="kf-sep">→</span><span class="${vCls}">${vName}</span>`;
     // Shorter and capped at 4 so the top-right corner stays clear in big 10v10 fights
@@ -1319,15 +1319,15 @@ export class HUD {
         const sec = Math.max(0, dominationTimer).toFixed(1);
         if (dominationTeam === TEAM.BLUE) {
           this.elMatchAlert.classList.add('dom-blue');
-          this.elMatchAlert.textContent = `DOMINIO TOTAL AZUL · ${sec}s`;
+          this.elMatchAlert.textContent = `BLUE TOTAL DOMINATION · ${sec}s`;
         } else {
           this.elMatchAlert.classList.add('dom-red');
-          this.elMatchAlert.textContent = `DOMINIO TOTAL ROJO · ¡ROMPE UNA BASE! ${sec}s`;
+          this.elMatchAlert.textContent = `RED TOTAL DOMINATION · BREAK A BASE! ${sec}s`;
         }
       } else if (finalPhase) {
         this.elMatchAlert.classList.remove('hidden', 'dom-blue', 'dom-red', 'final-phase');
         this.elMatchAlert.classList.add('final-phase');
-        this.elMatchAlert.textContent = 'FASE FINAL · REAPARICIÓN RÁPIDA';
+        this.elMatchAlert.textContent = 'FINAL PHASE · FAST RESPAWN';
       } else {
         this.elMatchAlert.classList.add('hidden');
       }
@@ -1394,25 +1394,25 @@ export class HUD {
     this.elSpeedBar.classList.toggle('braking', !isBoosting && thr < -0.1);
 
     if (player.empTimer > 0) {
-      this.elThrottleState.textContent = `PEM ${player.empTimer.toFixed(1)}s`;
+      this.elThrottleState.textContent = `EMP ${player.empTimer.toFixed(1)}s`;
       this.elThrottleState.style.color = '#66e3ff';
     } else if (player.stealthTimer > 0) {
-      this.elThrottleState.textContent = `SIGILO ${player.stealthTimer.toFixed(1)}s`;
+      this.elThrottleState.textContent = `STEALTH ${player.stealthTimer.toFixed(1)}s`;
       this.elThrottleState.style.color = '#66e3ff';
     } else if (player.vulcanoSpin > 0.15) {
       this.elThrottleState.textContent = `MINIGUN ${Math.round(player.vulcanoSpin * 100)}%`;
       this.elThrottleState.style.color = 'var(--amber)';
     } else if (isBoosting || player.stormBoostTimer > 0) {
-      this.elThrottleState.textContent = player.stormBoostTimer > 0 ? 'SOBRECARGA' : 'IMPULSO';
+      this.elThrottleState.textContent = player.stormBoostTimer > 0 ? 'OVERDRIVE' : 'BOOST';
       this.elThrottleState.style.color = 'var(--amber)';
     } else if (thr > 0.1) {
-      this.elThrottleState.textContent = 'ACELERANDO';
+      this.elThrottleState.textContent = 'THROTTLE';
       this.elThrottleState.style.color = 'var(--blue)';
     } else if (thr < -0.1) {
-      this.elThrottleState.textContent = def.brakeTurnBonus ? 'GIRO CERRADO' : 'FRENANDO';
+      this.elThrottleState.textContent = def.brakeTurnBonus ? 'TIGHT TURN' : 'BRAKING';
       this.elThrottleState.style.color = def.brakeTurnBonus ? 'var(--amber)' : 'var(--text-dim)';
     } else {
-      this.elThrottleState.textContent = 'CRUCERO';
+      this.elThrottleState.textContent = 'CRUISE';
       this.elThrottleState.style.color = '#ffffff';
     }
     const hpPct = Math.max(0, (player.hp / player.maxHp) * 100);
@@ -1426,13 +1426,13 @@ export class HUD {
     this.elBoostBar.classList.toggle('exhausted', !!player.boostExhausted);
     if (this.elBoostHint) {
       if (player.boostExhausted) {
-        this.elBoostHint.textContent = 'ENFRIANDO';
+        this.elBoostHint.textContent = 'COOLING';
         this.elBoostHint.style.color = '#ff8787';
       } else if (player.boosting) {
-        this.elBoostHint.textContent = 'ACTIVO';
+        this.elBoostHint.textContent = 'ACTIVE';
         this.elBoostHint.style.color = 'var(--amber)';
       } else if (player.boostEnergy < 0.99 && player.boostRegenDelay <= 0) {
-        this.elBoostHint.textContent = 'RECARGANDO';
+        this.elBoostHint.textContent = 'RECHARGING';
         this.elBoostHint.style.color = 'var(--teal)';
       } else {
         this.elBoostHint.textContent = 'SHIFT';
@@ -1448,17 +1448,17 @@ export class HUD {
     this.elSecBar.style.width = `${secPct}%`;
     this._setRing(this.elSecBar, Math.max(0, secPct));
     if (player.empTimer > 0) {
-      this.elSecState.textContent = 'BLOQUEADO · PEM';
+      this.elSecState.textContent = 'JAMMED · EMP';
       this.elSecState.style.color = '#66e3ff';
     } else if (player.stealthTimer > 0) {
-      this.elSecState.textContent = `CRÍTICO +60%`;
+      this.elSecState.textContent = `CRIT +60%`;
       this.elSecState.style.color = '#66e3ff';
     } else if (player.shieldTimer > 0) {
-      this.elSecState.textContent = `ESCUDO ${player.shieldTimer.toFixed(1)}s`;
+      this.elSecState.textContent = `SHIELD ${player.shieldTimer.toFixed(1)}s`;
       this.elSecState.style.color = 'var(--amber)';
     } else {
       this.elSecState.textContent = secReady
-        ? 'LISTO · F'
+        ? 'READY · F'
         : `${player.secondaryCooldown.toFixed(1)}s`;
       this.elSecState.style.color = '#ffffff';
     }
@@ -1481,8 +1481,8 @@ export class HUD {
 
     if (player.inEnemyRestricted) {
       this.elZoneBanner.classList.remove('hidden');
-      this.elZoneTitle.textContent = 'PORTAAVIONES ENEMIGO PROTEGIDO';
-      this.elZoneStatus.textContent = 'FUEGO ANTIAÉREO · RETÍRATE';
+      this.elZoneTitle.textContent = 'PROTECTED ENEMY CARRIER';
+      this.elZoneStatus.textContent = 'ANTI-AIR FIRE · PULL BACK';
       this.elZoneStatus.style.color = 'var(--red)';
       this.elZoneBarFill.style.width = '100%';
       this.elZoneBarFill.style.background = 'var(--red)';
@@ -1490,48 +1490,48 @@ export class HUD {
       const pct = Math.round(player.resupplyProgress * 100);
       const rem = Math.max(0, player.resupplyDuration - player.resupplyTimer).toFixed(1);
       this.elZoneBanner.classList.remove('hidden');
-      this.elZoneTitle.textContent = `PORTAAVIONES · RECARGANDO ${pct}%`;
-      this.elZoneStatus.textContent = `LISTO EN ${rem}s (W ABORTAR)`;
+      this.elZoneTitle.textContent = `CARRIER · REARMING ${pct}%`;
+      this.elZoneStatus.textContent = `READY IN ${rem}s (W ABORT)`;
       this.elZoneStatus.style.color = 'var(--teal)';
       this.elZoneBarFill.style.width = `${pct}%`;
       this.elZoneBarFill.style.background = 'var(--teal)';
     } else if (player.landingState === 'TAKEOFF') {
       this.elZoneBanner.classList.remove('hidden');
-      this.elZoneTitle.textContent = 'PORTAAVIONES · CATAPULTA';
-      this.elZoneStatus.textContent = 'AVIÓN REPARADO Y LISTO';
+      this.elZoneTitle.textContent = 'CARRIER · CATAPULT';
+      this.elZoneStatus.textContent = 'AIRCRAFT REPAIRED & READY';
       this.elZoneStatus.style.color = 'var(--teal)';
       this.elZoneBarFill.style.width = '100%';
       this.elZoneBarFill.style.background = 'var(--teal)';
     } else if (capturingCarrier) {
       const graceSuffix =
         carrierPres && !carrierPres.inside
-          ? ` · GIRO ${carrierPres.graceRemaining.toFixed(1)}s`
+          ? ` · TURN ${carrierPres.graceRemaining.toFixed(1)}s`
           : '';
       this.elZoneBanner.classList.remove('hidden');
       this.elZoneTitle.textContent = `${capturingCarrier.name.toUpperCase()} (${capturingCarrier.id})`;
       if (capturingCarrier.contested) {
-        this.elZoneStatus.textContent = `EN DISPUTA${graceSuffix}`;
+        this.elZoneStatus.textContent = `CONTESTED${graceSuffix}`;
         this.elZoneStatus.style.color = 'var(--amber)';
       } else if (capturingCarrier.capturingTeam === TEAM.BLUE) {
         this.elZoneStatus.textContent = `${
-          capturingCarrier.owner === TEAM.RED ? 'NEUTRALIZANDO' : 'CAPTURANDO'
+          capturingCarrier.owner === TEAM.RED ? 'NEUTRALIZING' : 'CAPTURING'
         }${graceSuffix}`;
         this.elZoneStatus.style.color = 'var(--blue)';
       } else {
-        this.elZoneStatus.textContent = `PORTAAVIONES RIVAL${graceSuffix}`;
+        this.elZoneStatus.textContent = `ENEMY CARRIER${graceSuffix}`;
         this.elZoneStatus.style.color = 'var(--red)';
       }
       this.elZoneBarFill.style.width = `${Math.abs(capturingCarrier.progress) * 100}%`;
       this.elZoneBarFill.style.background =
         capturingCarrier.progress >= 0 ? 'var(--blue)' : 'var(--red)';
-      this._setZoneSubHtml(`<span>AZUL ${capturingCarrier.blueCount} vs ${capturingCarrier.redCount} ROJO</span><span>CAPTURA PARA ACTIVAR RECARGA Y VIDA</span>`);
+      this._setZoneSubHtml(`<span>BLUE ${capturingCarrier.blueCount} vs ${capturingCarrier.redCount} RED</span><span>CAPTURE TO UNLOCK REPAIR & RESUPPLY</span>`);
     } else if (player.inSupplyApproach) {
       this.elZoneBanner.classList.remove('hidden');
-      this.elZoneTitle.textContent = 'PORTAAVIONES ALIADO · RECARGA';
+      this.elZoneTitle.textContent = 'FRIENDLY CARRIER · RESUPPLY';
       this.elZoneStatus.textContent =
         player.position.y < 68
-          ? 'REPARANDO · S PARA ATERRIZAR EN CUBIERTA'
-          : 'BAJA A CUBIERTA O ATERRIZA (S FRENAR)';
+          ? 'REPAIRING · HOLD S TO LAND ON DECK'
+          : 'DESCEND TO DECK OR LAND (S BRAKE)';
       this.elZoneStatus.style.color = 'var(--teal)';
       this.elZoneBarFill.style.width = `${Math.min(100, (player.hp / player.maxHp) * 100)}%`;
       this.elZoneBarFill.style.background = 'var(--teal)';
@@ -1559,23 +1559,23 @@ export class HUD {
       if (activeBase) {
         const graceSuffix =
           activePresence && !activePresence.inside
-            ? ` · GIRO ${activePresence.graceRemaining.toFixed(1)}s`
+            ? ` · TURN ${activePresence.graceRemaining.toFixed(1)}s`
             : '';
         this.elZoneBanner.classList.remove('hidden');
         this.elZoneTitle.textContent = `BASE ${activeBase.id} · ${activeBase.name.toUpperCase()}`;
         if (activeBase.contested) {
-          this.elZoneStatus.textContent = `EN DISPUTA${graceSuffix}`;
+          this.elZoneStatus.textContent = `CONTESTED${graceSuffix}`;
           this.elZoneStatus.style.color = 'var(--amber)';
         } else if (activeBase.owner === TEAM.BLUE && activeBase.progress >= 0.99) {
-          this.elZoneStatus.textContent = `ALIADA · ${activeBase.perk.short}`;
+          this.elZoneStatus.textContent = `FRIENDLY · ${activeBase.perk.short}`;
           this.elZoneStatus.style.color = 'var(--teal)';
         } else if (activeBase.capturingTeam === TEAM.BLUE) {
           this.elZoneStatus.textContent = `${
-            activeBase.owner === TEAM.RED ? 'NEUTRALIZANDO' : 'CAPTURANDO'
+            activeBase.owner === TEAM.RED ? 'NEUTRALIZING' : 'CAPTURING'
           }${graceSuffix}`;
           this.elZoneStatus.style.color = 'var(--blue)';
         } else {
-          this.elZoneStatus.textContent = `ZONA ENEMIGA${graceSuffix}`;
+          this.elZoneStatus.textContent = `ENEMY ZONE${graceSuffix}`;
           this.elZoneStatus.style.color = 'var(--red)';
         }
         this.elZoneBarFill.style.width = `${Math.abs(activeBase.progress) * 100}%`;
@@ -1586,12 +1586,12 @@ export class HUD {
           let subRight = activeBase.perk.desc.toUpperCase();
           if (activeBase.owner === TEAM.RED) {
             subRight = activeBase.turretAlive
-              ? 'DESTRUYE AA (-50% CONTROL)'
-              : 'AA DESTRUIDA · VEL. x1.35';
+              ? 'DESTROY AA (-50% CONTROL)'
+              : 'AA DESTROYED · SPEED x1.35';
           } else if (activeBase.owner !== TEAM.BLUE || activeBase.progress < 0.99) {
-            subRight = 'PASADA BAJA +18% · DERRIBO +25%';
+            subRight = 'LOW FLYBY +18% · KILL +25%';
           }
-          this._setZoneSubHtml(`<span>AZUL ${activeBase.blueCount} vs ${activeBase.redCount} ROJO</span><span>${subRight}</span>`);
+          this._setZoneSubHtml(`<span>BLUE ${activeBase.blueCount} vs ${activeBase.redCount} RED</span><span>${subRight}</span>`);
         }
       } else {
         this.elZoneBanner.classList.add('hidden');
@@ -2407,7 +2407,7 @@ export class HUD {
     const heading = ((Math.atan2(f.x, -f.z) * 180) / Math.PI + 360) % 360;
     const rel = (deg) => ((deg - heading + 540) % 360) - 180;
     const fade = (px) => Math.max(0, 1 - Math.pow(Math.abs(px) / half, 2.2));
-    const names = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SO', 270: 'O', 315: 'NO' };
+    const names = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
 
     ctx.save();
     ctx.shadowColor = 'rgba(5, 12, 20, 0.75)';
@@ -2558,7 +2558,7 @@ export class HUD {
     const hasRadarPerk = !!perks?.radar;
     const worldRange = this.radarWideZoom ? 2350 : hasRadarPerk ? 1820 : 1380;
     if (this.elRadarLabel) {
-      const modeTag = this.radarWideZoom ? 'MAPA' : hasRadarPerk ? 'RADAR+' : 'RADAR';
+      const modeTag = this.radarWideZoom ? 'MAP' : hasRadarPerk ? 'RADAR+' : 'RADAR';
       this.elRadarLabel.textContent = `${modeTag} · N ZOOM · TAB`;
     }
 

@@ -243,7 +243,7 @@ export class WeaponSystem {
       callsign: opts.label || (teamId === 1 ? 'AA AZUL' : 'AA ROJO'),
       position: pos.clone(),
       kills: 0,
-      def: { name: 'Antiaérea' }
+      def: { name: 'Anti-Air' }
     };
 
     this._alloc({

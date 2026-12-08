@@ -15,8 +15,8 @@ export const TEAM_META = {
     uiBg: '#e2e8f0'
   },
   [TEAM.BLUE]: {
-    name: 'Azul',
-    short: 'AZ',
+    name: 'Blue',
+    short: 'BL',
     primary: 0x228be6,
     secondary: 0x1971c2,
     accent: 0x74c0fc,
@@ -25,8 +25,8 @@ export const TEAM_META = {
     uiBright: '#339af0'
   },
   [TEAM.RED]: {
-    name: 'Rojo',
-    short: 'RJ',
+    name: 'Red',
+    short: 'RD',
     primary: 0xf03e3e,
     secondary: 0xc92a2a,
     accent: 0xffa8a8,
@@ -63,22 +63,22 @@ export const BASE_PERKS = {
   A: {
     id: 'radar',
     short: 'RADAR',
-    desc: '+35% alcance de radar y fijación'
+    desc: '+35% radar & lock-on range'
   },
   B: {
     id: 'repair',
-    short: 'REPARAR',
-    desc: '+50% reparación en bases aliadas'
+    short: 'REPAIR',
+    desc: '+50% repair at friendly bases'
   },
   C: {
     id: 'fortress',
     short: 'BASE',
-    desc: 'Despliegue avanzado + drenaje extra'
+    desc: 'Forward spawn + extra ticket bleed'
   },
   D: {
     id: 'arms',
-    short: 'ARMAS',
-    desc: '+20% recarga de habilidades y drones'
+    short: 'ARMS',
+    desc: '+20% ability & drone recharge'
   }
 };
 
@@ -134,7 +134,7 @@ export function getTicketBleedRate(ownBases, enemyBases) {
 // ---------------------------------------------------------------------------------------------
 export const THEMES = {
   day: {
-    label: 'DÍA',
+    label: 'DAY',
     skyTop: 0x3b99f0, skyHorizon: 0x9bd7ff, skyBelow: 0x1697b8, skySun: 0xfff1c9, fog: 0x9ad4fa,
     sunDir: [700, 640, 460], sunColor: 0xfff1d6, sunIntensity: 2.55, sunVisual: [2.6, 2.45, 2.0],
     hemi: [0xeef8ff, 0x3ec2d6, 0.78], rim: [0x9ee0ff, 0.55],
@@ -145,7 +145,7 @@ export const THEMES = {
     veg: {}
   },
   autumn: {
-    label: 'OTOÑO · ATARDECER',
+    label: 'AUTUMN · SUNSET',
     skyTop: 0x3d5fa8, skyHorizon: 0xffb27a, skyBelow: 0x24607a, skySun: 0xffbe73, fog: 0xf0b585,
     sunDir: [700, 300, 460], sunColor: 0xffb470, sunIntensity: 2.5, sunVisual: [2.8, 1.9, 1.1],
     hemi: [0xffd6b0, 0x3d8796, 0.74], rim: [0x8fa8ff, 0.5],
@@ -161,7 +161,7 @@ export const THEMES = {
     }
   },
   night: {
-    label: 'NOCHE',
+    label: 'NIGHT',
     skyTop: 0x040a1c, skyHorizon: 0x1c3258, skyBelow: 0x071a2b, skySun: 0xbfd2ff, fog: 0x15243f,
     sunDir: [-520, 560, -380], sunColor: 0xa9c1ff, sunIntensity: 1.25, sunVisual: [1.9, 2.0, 2.3],
     hemi: [0x6a82b8, 0x163646, 0.7], rim: [0x9fb4ff, 0.42],
